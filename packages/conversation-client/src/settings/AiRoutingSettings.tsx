@@ -7,6 +7,7 @@ import { GatewayError, type GatewayClient } from "../api.ts";
 import { PERSONAL_INSTRUCTIONS_MAX_CHARS, THINKING_LEVELS, type ModelPool, type ModelRole } from "@clarkcant/contracts";
 import type { MessageKey } from "../i18n/messages.ts";
 import { InlineStatus, SegmentedControl, SettingsRow, ToggleSwitch } from "./controls/primitives.tsx";
+import { UnsavedNote } from "./controls/unsaved-note.tsx";
 import { CredentialsSection, type CredentialEntry } from "./controls/credentials-manager-section.tsx";
 import { DecisionProviderSection } from "./controls/decision-provider-section.tsx";
 import { ProviderSignInSection } from "./controls/provider-sign-in-section.tsx";
@@ -14,6 +15,7 @@ import type { PreferencesHandle } from "./controls/use-preferences.ts";
 import { useLocale, useT } from "../i18n/locale-context.tsx";
 import { PhotoEditsSettings } from "./PhotoEditsSettings.tsx";
 import { modelSwitchShortcut } from "../use-model-alias.ts";
+import { refusalReason, languageOf } from "../node-view-refusal.ts";
 
 /** A model's roles in the interface language: the ids are the contract's, and read as English words in a Vietnamese panel. */
 const MODEL_ROLE_LABEL: Record<ModelRole, MessageKey> = {
@@ -111,6 +113,12 @@ export function AiRoutingSettings({ client, prefs, facts }: AiRoutingSettingsPro
 
   const chosenProvider = providerDraft ?? facts?.model?.provider ?? ready ?? "";
   const chosenModels = catalogue?.find((provider) => provider.id === chosenProvider)?.models ?? [];
+  /** The pair last saved from here, which the node's facts may not show until it restarts. */
+  const [savedChoice, setSavedChoice] = useState<string | undefined>(undefined);
+  const chosenModelId = modelDraft ?? facts?.model?.id ?? "";
+  const modelUnsaved =
+    (providerDraft !== undefined || modelDraft !== undefined) &&
+    `${chosenProvider}/${chosenModelId}` !== (savedChoice ?? `${facts?.model?.provider ?? ""}/${facts?.model?.id ?? ""}`);
 
   const saveModelChoice = (): void => {
     const provider = chosenProvider.trim();
@@ -126,19 +134,20 @@ export function AiRoutingSettings({ client, prefs, facts }: AiRoutingSettingsPro
     }
     client
       .chooseModel({ provider, id })
-      .then((answer) =>
+      .then((answer) => {
+        setSavedChoice(`${provider}/${id}`);
         setModelStatus(
           `${t("settings.ai.model.status.saved")} ${provider}/${id}. ` +
             (answer.applies === "next-session"
               ? t("settings.ai.model.status.appliesNextMessage")
               : t("settings.ai.model.status.appliesNextRestart")),
-        ),
-      )
+        );
+      })
       // A refusal the node explains, such as a signed-out provider, is shown in its words; anything else stays generic.
       .catch((error: unknown) =>
         setModelStatus(
           error instanceof GatewayError && error.status === 409
-            ? fillMessage(t("settings.ai.model.status.refused"), { reason: error.reason })
+            ? fillMessage(t("settings.ai.model.status.refused"), { reason: refusalReason(error, languageOf(t)) })
             : t("settings.ai.model.status.saveFailed"),
         ),
       );
@@ -196,6 +205,7 @@ export function AiRoutingSettings({ client, prefs, facts }: AiRoutingSettingsPro
                   // A different provider is a different catalogue, so a model chosen for the old one is not a
                   // choice any more - keeping it would offer a pair this node cannot run.
                   setModelDraft("");
+                  setModelStatus(undefined);
                 }}
                 emptyNote={t("settings.ai.provider.noMatches")}
               />
@@ -214,7 +224,10 @@ export function AiRoutingSettings({ client, prefs, facts }: AiRoutingSettingsPro
                     ? {}
                     : { note: `${Math.round(model.contextWindow / 1000)}K` }),
                 }))}
-                onChange={setModelDraft}
+                onChange={(next) => {
+                  setModelDraft(next);
+                  setModelStatus(undefined);
+                }}
                 emptyNote={t("settings.ai.model.noMatches")}
               />
             </label>
@@ -224,6 +237,7 @@ export function AiRoutingSettings({ client, prefs, facts }: AiRoutingSettingsPro
                 {t("settings.ai.model.save")}
               </button>
             </div>
+            <UnsavedNote unsaved={modelUnsaved} />
           </>
         )}
         {modelStatus === undefined ? null : (
@@ -265,6 +279,7 @@ function ModelPoolSection({ client }: { client: GatewayClient }): ReactElement {
   const [checked, setChecked] = useState<{ alias: string; ok: boolean; message?: string }[]>([]);
   const [current, setCurrent] = useState<string | undefined>(undefined);
   const [status, setStatus] = useState("");
+  const [stored, setStored] = useState<ModelPool | undefined>(undefined);
   const shortcut = modelSwitchShortcut(typeof navigator === "undefined" ? undefined : navigator.platform);
 
   useEffect(() => {
@@ -274,6 +289,7 @@ function ModelPoolSection({ client }: { client: GatewayClient }): ReactElement {
       .then((answer) => {
         if (!live) return;
         setPool(answer.pool);
+        setStored(answer.pool);
         setChecked(answer.checked);
         setCurrent(answer.currentAlias);
       })
@@ -294,7 +310,9 @@ function ModelPoolSection({ client }: { client: GatewayClient }): ReactElement {
     );
   }
 
+  const unsaved = stored !== undefined && JSON.stringify(pool) !== JSON.stringify(stored);
   const edit = (alias: string, patch: { enabled?: boolean; priority?: number }): void => {
+    setStatus("");
     setPool({
       profiles: pool.profiles.map((profile) => (profile.alias === alias ? { ...profile, ...patch } : profile)),
     });
@@ -378,15 +396,19 @@ function ModelPoolSection({ client }: { client: GatewayClient }): ReactElement {
             onClick={() => {
               client
                 .putModelPool(pool)
-                .then((answer) => setPool(answer.pool))
+                .then((answer) => {
+                  setPool(answer.pool);
+                  setStored(answer.pool);
+                })
                 .then(() => setStatus(t("settings.modelPool.saved").replace("{shortcut}", shortcut)))
-                .catch((cause: unknown) => setStatus(cause instanceof Error ? cause.message : t("settings.modelPool.saveFailed")));
+                .catch((cause: unknown) => setStatus(cause instanceof Error ? refusalReason(cause, languageOf(t)) : t("settings.modelPool.saveFailed")));
             }}
           >
             {t("settings.modelPool.save")}
           </button>
         </div>
       )}
+      <UnsavedNote unsaved={unsaved} />
       {status === "" ? null : <p className="cc-panel-note">{status}</p>}
     </section>
   );
@@ -423,8 +445,12 @@ function PersonalInstructions({ prefs }: { prefs: PreferencesHandle }): ReactEle
   const commit = (): void => {
     if (draft === undefined || draft === text) return;
     prefs.write("ai.personalInstructions", { enabled, text: draft });
-    setDraft(undefined);
   };
+  // The draft stays until the node holds the same text, so nothing written after the field was left (the switch above,
+  // pressed straight from it) puts the older text back, and a refused write keeps what was typed.
+  useEffect(() => {
+    if (draft === text) setDraft(undefined);
+  }, [draft, text]);
 
   return (
     <section className="cc-panel-section" data-personal-instructions="true">
@@ -438,7 +464,7 @@ function PersonalInstructions({ prefs }: { prefs: PreferencesHandle }): ReactEle
           label={t("settings.personalInstructions.toggle.label")}
           checked={enabled}
           pending={prefs.pending === "ai.personalInstructions"}
-          onChange={(next) => prefs.write("ai.personalInstructions", { enabled: next, text })}
+          onChange={(next) => prefs.write("ai.personalInstructions", { enabled: next, text: overBound ? text : shown })}
         />
       </SettingsRow>
 
@@ -464,6 +490,7 @@ function PersonalInstructions({ prefs }: { prefs: PreferencesHandle }): ReactEle
       </p>
 
       <p className="cc-panel-note">{t("settings.personalInstructions.note")}</p>
+      <p className="cc-panel-note">{t("settings.personalInstructions.savesOnLeave")}</p>
 
       <div className="cc-panel-row">
         <button

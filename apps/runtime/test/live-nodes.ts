@@ -7,7 +7,7 @@ import { expect } from "vitest";
 
 import { PEER_FEATURES } from "@clarkcant/contracts";
 
-import { outboundPeerToken, peerTokenHash } from "../src/peers.ts";
+import { type PeerOffer, outboundPeerToken, peerTokenHash, signClaim } from "../src/peers.ts";
 import { createNodeServer } from "../src/server.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
@@ -108,7 +108,7 @@ export function tokenFor(presenter: LiveNode, peer: LiveNode): string {
   return outboundPeerToken(identityOf(presenter).localToken, identityOf(peer).nodeId);
 }
 
-export function offerTo(node: LiveNode, peer: LiveNode, advertise: boolean): Record<string, unknown> {
+export function offerTo(node: LiveNode, peer: LiveNode, advertise: boolean): PeerOffer {
   return {
     nodeId: identityOf(node).nodeId,
     label: identityOf(node).label,
@@ -131,7 +131,9 @@ export async function pair(a: LiveNode, b: LiveNode, options: { advertise?: bool
   const invite = await call(a, "/peers/invites", { body: { endpoint: a.base }, token: a.token });
   expect(invite.status).toBe(201);
   const inviteId = (invite.body["invite"] as { inviteId: string }).inviteId;
-  const claim = await call(a, "/peers/claim", { body: { inviteId, node: offerTo(b, a, advertise) } });
+  const offer = offerTo(b, a, advertise);
+  const signature = signClaim(identityOf(b), { inviteId, to: identityOf(a).nodeId, offer });
+  const claim = await call(a, "/peers/claim", { body: { inviteId, node: offer, signature } });
   expect(claim.status).toBe(200);
   const record = await call(b, "/peers/record", {
     body: { node: { ...offerTo(a, b, advertise), tokenHash: String(claim.body["tokenHash"]) } },

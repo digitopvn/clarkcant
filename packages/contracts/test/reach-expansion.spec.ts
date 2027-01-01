@@ -4,6 +4,7 @@ import {
   acquisitionPlanSchema,
   acquisitionReachSchema,
   consentDoesNotCover,
+  consentScopesFor,
   reachConsentFor,
   reachConsentSchema,
   reachExpansionPlanSchema,
@@ -124,6 +125,21 @@ describe("a reach-expansion plan", () => {
 });
 
 describe("consent", () => {
+  it("keeps code that runs unconfined to a single yes, whatever the plan offers for its other choices", () => {
+    const unconfined: AcquisitionPlan = { ...alternative, trustLane: "trusted-native" };
+    const mixed = { ...plan, alternatives: [unconfined] };
+    const choose = (scope: "once" | "task" | "standing") => reachConsentFor(mixed, { candidateId: unconfined.candidateId, scope, decidedAt: at as ReachConsent["decidedAt"] });
+
+    expect(consentScopesFor(mixed, unconfined)).toEqual(["once"]);
+    expect(typeof choose("standing")).toBe("string");
+    expect(typeof choose("task")).toBe("string");
+    const once = choose("once");
+    expect(typeof once).not.toBe("string");
+    // One kept anyway covers nothing later.
+    const kept = { ...(once as ReachConsent), scope: "standing" as const };
+    expect(consentDoesNotCover(kept, { planId: laterPlan, option: unconfined })).toMatch(/every time/u);
+  });
+
   it("is given only for an option and a scope the plan offered", () => {
     expect(reachConsentFor(plan, { candidateId: "cand_other", scope: "once", decidedAt: plan.createdAt })).toMatch(/not an option/);
     const once = reachExpansionPlanSchema.parse({ ...plan, consentOptions: ["once"] });

@@ -9,8 +9,8 @@ import { runConformance } from "../src/conformance.ts";
 let root: string;
 afterEach(() => removeTestDirectory(root));
 
-/** A package of signal sources alone, as `clark widget validate` reads it. */
-function pkg(ingress: string, document: unknown): ReturnType<typeof runConformance> {
+/** A package of signal sources alone, as `clark widget test` reads it. */
+function pkg(ingress: string, document: unknown, origins?: readonly { origin: string; purpose: string }[]): ReturnType<typeof runConformance> {
   root = mkdtempSync(join(tmpdir(), "clarkcant-signal-conformance-"));
   mkdirSync(join(root, "signals"));
   writeFileSync(join(root, "clarkcant.json"), JSON.stringify({
@@ -20,7 +20,7 @@ function pkg(ingress: string, document: unknown): ReturnType<typeof runConforman
     displayName: "Alerts",
     description: "Alerts from a monitoring system.",
     hostApi: { min: 1, max: 1 },
-    facets: [{ kind: "signal-source", id: "monitor", entry: "signals/monitor.json", isolation: "declarative", ingress }],
+    facets: [{ kind: "signal-source", id: "monitor", entry: "signals/monitor.json", isolation: "declarative", ingress, ...(origins === undefined ? {} : { origins }) }],
     requestedCapabilities: [],
     permissions: { networkOrigins: [], filesystem: [], microphone: false, camera: false, lifecycleScripts: [] },
     platforms: ["linux-x64"],
@@ -40,10 +40,17 @@ describe("conformance of a signal source", () => {
     expect(pkg("webhook", DOCUMENT).ok).toBe(true);
   });
 
+  it("passes a polled source only when its address is on an origin the facet names", () => {
+    const polled = { schemaVersion: 1, poll: { url: "https://api.example.com/alerts" }, event: DOCUMENT.event };
+    expect(pkg("poll", polled, [{ origin: "https://api.example.com", purpose: "Read alerts." }]).ok).toBe(true);
+    expect(pkg("poll", polled, [{ origin: "https://other.example.com", purpose: "Read alerts." }]).ok).toBe(false);
+  });
+
   it("fails an ingress mode no node hosts, and a document that reads nothing it declares", () => {
-    const polled = pkg("poll", DOCUMENT);
-    expect(polled.ok).toBe(false);
-    expect(polled.checks.map((check) => check.detail).join(" ")).toContain("does not host poll");
+    const streamed = pkg("stream", DOCUMENT);
+    expect(streamed.ok).toBe(false);
+    expect(streamed.checks.map((check) => check.detail).join(" ")).toContain("does not host stream");
+    expect(pkg("poll", DOCUMENT).ok).toBe(false);
     expect(pkg("webhook", { ...DOCUMENT, event: { ...DOCUMENT.event, payload: { level: "__a.b c" } } }).ok).toBe(false);
   });
 });

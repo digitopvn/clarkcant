@@ -489,6 +489,8 @@ export const intentOriginSchema = z.discriminatedUnion("kind", [
     triggerSignalId: z.string().min(1).max(128),
     /** The effects the person gave the automation. A risky effect outside them is asked about. */
     allowedCategories: z.array(effectCategorySchema).max(8),
+    /** The only capabilities a routine with no folder may call, fixed when this task was made. */
+    capabilityRefs: z.array(z.string().min(1).max(200)).min(1).max(8).optional(),
     /** Where the triggering fact came from, in words a person reads: "issue #420 in owner/repo". */
     sourceRef: z.string().min(1).max(300).optional(),
   }),

@@ -4,6 +4,9 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { nowInstant } from "@clarkcant/contracts";
+import { revokePeer, upsertPeer } from "@clarkcant/storage";
+
 import { bootRuntime, fingerprintOf } from "../src/node.ts";
 
 /**
@@ -73,6 +76,36 @@ describe("a node's device key", () => {
       expect(onDisk.fingerprint).toBe(upgraded.identity.fingerprint);
     } finally {
       upgraded.close();
+    }
+  });
+
+  it("gets a key it can sign with only while no machine holds its old public half", () => {
+    const dir = tempDir();
+    const path = join(dir, "identity.json");
+    const first = bootRuntime({ dataDir: dir, label: "test node" });
+    upsertPeer(first.db, {
+      peerNodeId: "node_other", endpoint: "http://127.0.0.1:1", publicKey: "key", fingerprint: "print", tokenHash: "hash",
+      pairedAt: nowInstant(), trustedAt: nowInstant(), revokedAt: null,
+    });
+    first.close();
+    // Exactly the shape written before the private half was kept.
+    const { privateKey: _dropped, ...unsigned } = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    writeFileSync(path, JSON.stringify(unsigned));
+
+    const paired = bootRuntime({ dataDir: dir, label: "test node" });
+    expect(paired.identity.publicKey).toBe(unsigned["publicKey"]);
+    expect(paired.identity.privateKey).toBeUndefined();
+    revokePeer(paired.db, "node_other", nowInstant());
+    paired.close();
+
+    const alone = bootRuntime({ dataDir: dir, label: "test node" });
+    try {
+      expect(alone.identity.nodeId).toBe(unsigned["nodeId"]);
+      expect(alone.identity.publicKey).not.toBe(unsigned["publicKey"]);
+      expect(alone.identity.fingerprint).toBe(fingerprintOf(alone.identity.publicKey));
+      expect(alone.identity.privateKey).toContain("BEGIN PRIVATE KEY");
+    } finally {
+      alone.close();
     }
   });
 });

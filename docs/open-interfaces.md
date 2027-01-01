@@ -250,15 +250,16 @@ The app uses these two routes to inspect and stop work, as do `clarkcant work` a
 
 ### What could help: the capability graph
 
-One read-only query over what a node already knows, for its owner: registered capabilities, the node's own tools, installed packages and the MCP servers they run, pi skills and extensions, indexed projects still inside an approved folder (by name, never path), coding agents installed on the node, what paired nodes say they will run for this one, and what the configured package directories list. The agent's `find_capabilities` tool, `/capabilities <words>` in the composer, `clarkcant capabilities <words>` and this route all ask it.
+One read-only query over what a node already knows, for its owner: registered capabilities, the node's own tools, installed packages and the MCP servers they run, pi skills and extensions, indexed projects still inside an approved folder (by name, never path), coding agents installed on the node and the skills, extensions and MCP servers they report, what paired nodes say they will run for this one, and what the configured package directories list. The agent's `find_capabilities` tool, `/capabilities <words>` in the composer, `clarkcant capabilities <words>` and this route all ask it.
 
 | Method | Path | Result |
 |---|---|---|
 | GET | `/capabilities/graph?need=&limit=&furthest=` | `{ version, need?, candidates, matched, providers }`. |
 
-- Each candidate is a `CapabilityCandidate`: source, form, availability, readiness when the registry holds it, what it would still require, and provenance (provider, origin, trust). Registry, tool, service and coding-agent records are `verified` (the host's own observation); package descriptions and peer answers are `publisher-claimed`; skill and extension entries are `unverified`. Project entries are `verified`.
+- Each candidate is a `CapabilityCandidate`: source, form, availability, readiness when the registry holds it, what it would still require, and provenance (provider, origin, trust). Registry, tool, service and coding-agent records are `verified` (the host's own observation); package descriptions and peer answers are `publisher-claimed`; skill and extension entries, and what a coding agent says it has, are `unverified`. Project entries are `verified`.
 - Directory entries (`dprov_directory`) come from the same composed directory `search_directory` reads: the Marketplace, feeds in `CC_DIRECTORY_MARKETPLACES` and the `CC_DIRECTORY_INDEX` file. A graph query reads only the copies already on the node and never fetches, so a source never fetched lists nothing and is counted in the report note; `search_directory` and installing refresh feeds. Each package that is not installed appears once, as `publisher-claimed`. `acquisition` is set only for an exact npm version or an https git commit. A branch, a version range, an incompatible host or, from a feed, a git tag or a repository on a private address literal gives `unavailable` with the reason, and `search_directory` offers no Install for the feed or unpinned cases. Folder listings, and version tags in your own index file, are left to `search_directory`. Host names are not resolved here. Installing still goes through the `search_directory` Install card, which re-resolves the source and checks the digest.
 - Nothing in an answer grants, enables, connects or installs anything. No setting value, credential, token or file path is read into it, and secret-shaped text and machine paths (in a service error, for one) are redacted.
+- What a coding agent has of its own (`dprov_runtimeinventory`, source `runtime`) is listed only for an adapter whose `skill-inventory`, `extension-inventory` or `mcp-inventory` trait is `supported`. Only a name and a description are read, never a command, address or setting, and no session is started. A signed-out agent's entries are `needs-connection`. **No shipped adapter (Claude Code, Codex, Antigravity) claims these traits yet**, so on a real node this list is empty until an adapter is checked against its agent's own listing commands with a signed-in account.
 - `need` is matched by words, ignoring case and Vietnamese diacritics; it is not a semantic search and does not translate. Without it, everything is listed.
 - Bounds: at most 40 candidates by default (`limit`, up to 100), 8 seconds, and `furthest` stops at a source (`granted`, `local`, `runtime`, `peer`, `package`, `directory`; all of them by default). `providers` says which source answered, failed, timed out or was skipped, so a short list is not read as a complete one. No folder is scanned. The `/capabilities` card names each row's kind in the person's language; what a package or skill says about itself stays in its own words.
 - A paired node cannot read this route. It gets only `GET /peers/capabilities`, from its owner's allowance.
@@ -271,7 +272,7 @@ The host works out recurring weaknesses from its own records when asked, for its
 
 | Method | Path | Result |
 |---|---|---|
-| GET | `/improvements` | `{ version, checkedAt, windowDays, hypotheses }`, at most 10. Each has its `signal`, `subject`, `evidence` (`count` of `total`, from, to, at most 10 record ids), `confidence` (how much evidence), `finding` and `proposedChange`. |
+| GET | `/improvements` | `{ version, checkedAt, windowDays, hypotheses, dismissed }`, at most 10; `dismissed` counts findings the owner hid with `/improvements dismiss <id>`. Each has its `signal`, `subject`, `evidence` (`count` of `total`, from, to, at most 10 record ids), `confidence` (how much evidence), `finding` and `proposedChange`. |
 
 The signals and their thresholds are in [adaptive-substrate.md](adaptive-substrate.md).
 
@@ -1498,7 +1499,7 @@ curl -X POST localhost:8765/signals/webhook/deploys -H 'content-type: applicatio
 ```
 
 <a id="package-signal-sources"></a>
-An installed package can declare a signal source ([widgets and extensions](widgets-and-extensions.md#signal-sources)). Its deliveries go to `POST /signals/package/{packageId}/{source}`, without the node's token: the provider's own JSON, signed with HMAC-SHA256 in the header and prefix the package declares (over the body, or over the send time and the body when the package declares `verify.timestamp`; a time more than five minutes off is `401`). The node records `package.<packageId>.<source>.<event>`, deduplicated on the event's own id from the signed body. It answers `202` when recorded, `200` for a resend or an event the source does not yield, `401` for a bad signature, `404` when no such source is installed or no secret is set, and `413` over 256 KiB. After 30 refusals (`401` or `404`) from one address in a minute it answers `429` before reading anything; senders behind one proxy share that address. A numeric event id too large to read exactly is refused `400`. A subject id or reference is kept only when it is one identifier, without spaces or line breaks.
+An installed package can declare a signal source ([widgets and extensions](widgets-and-extensions.md#signal-sources)). Its deliveries go to `POST /signals/package/{packageId}/{source}`, without the node's token: the provider's own JSON, signed with HMAC-SHA256 in the header and prefix the package declares (over the body, or over the send time and the body when the package declares `verify.timestamp`; a time more than five minutes off is `401`). The node records `package.<packageId>.<source>.<event>`, deduplicated on the event's own id from the signed body. It answers `202` when recorded, `200` for a resend or an event the source does not yield, `401` for a bad signature, `404` when no such source is installed or no secret is set, and `413` over 256 KiB. After 30 refusals (`401` or `404`) from one address in a minute it answers `429` before reading anything; senders behind one proxy share that address. A numeric event id too large to read exactly is refused `400`. A subject id or reference is kept only when it is one identifier, without spaces or line breaks. A source declared with `ingress: "poll"` has no delivery address (`404`): the node asks the provider itself, and records the same topics ([polled sources](widgets-and-extensions.md#signal-sources)).
 
 A paired node tells another what happened with `POST /peers/{nodeId}/signals` `{ id, topic, payload?, subject?,
 occurredAt? }` on its own gateway, with its own token. The signal is queued in the outbox and carried to the peer as a
@@ -2037,6 +2038,8 @@ the listing when the person was asked, and `POST /packages/approvals/{id}/decisi
 `409 DIRECTORY_SOURCE_CHANGED` when another source owns it by then. A listing from a marketplace installs through
 exactly the same checks as one from a file.
 
+That decision may also name `candidateId`, one of the alternatives the question offered, and `scope` (`once`, the default, `task` or `standing`). `GET /packages/consents` lists the `task` and `standing` yeses still in force, and `POST /packages/consents/{consentId}/revoke` takes one back ([capability gaps](adaptive-substrate.md)).
+
 **Results by package, and what is installed.** A search without `packageId` matches packages rather than versions: at
 most 10 packages, each with its listed versions newest first, within 50 rows. The card shows one row per package and
 source, folds the other versions under it, and reads `GET /packages` to say what this node already has: when the card is
@@ -2509,9 +2512,9 @@ Skills kept under versions, for the node's owner. Changes are person-only: MCP, 
 | Method | Path | Answer |
 | --- | --- | --- |
 | GET | `/skill-revisions` | `{ skills }`: the revision in use, any trial, the revision last undone and the candidates with the reach each adds. |
-| POST | `/skill-revisions` | `{ action, skillName, … }` with `action` one of `track`, `propose` (`content`), `evaluate` (`revisionId`, `suite`), `try` and `promote` (`revisionId`, `consentedReach`), `stop-trial`, `rollback`, `report-failure`. Answers `{ skill, revisionId?, verdict? }`, or 409 with the reason. |
+| POST | `/skill-revisions` | `{ action, skillName, … }` with `action` one of `track`, `read`, `draft` (`hypothesisId?`), `propose` (`content`), `evaluate` (`revisionId`, `suite`), `try` and `promote` (`revisionId`, `consentedReach`), `stop-trial`, `rollback`, `report-failure`. Answers `{ skill, revisionId?, verdict?, content?, suite?, results? }`, or 409 with the reason. |
 
-A suite is `{ suiteId, cases: [{ caseId, input, checks: [{ kind: "includes" | "excludes", text }] }] }` with 3 to 50 cases. `evaluate` makes two model calls per case and answers when they finish; an emergency stop ends it. Each skill lists `evaluationSpend` (`tokens`, `costUsd`).
+A suite is `{ suiteId, cases: [{ caseId, input, checks: [{ kind: "includes" | "excludes", text }] }] }` with 3 to 50 cases. `evaluate` makes two model calls per case and answers when they finish; an emergency stop ends it. `read` answers the text in use. `draft` asks the node's model for a new text and cases, keeps the text as an untested candidate and answers both; the file's header is never the model's. Each skill lists `evaluationSpend` (`tokens`, `costUsd`).
 
 ## MCP
 

@@ -196,6 +196,8 @@ export const commandCardActionSchema = z.discriminatedUnion("kind", [
     revisionId: z.string().regex(/^[0-9a-f]{64}$/u).optional(),
     consentedReach: skillReachSchema.optional(),
   }),
+  /** Opens the editor for a new version of a tracked skill, by sending `/skills edit <name>`. It changes nothing. */
+  z.strictObject({ kind: z.literal("skill-edit"), skillName: z.string().min(1).max(200) }),
   /** Pauses, resumes or removes an automation, through `POST /automations/{intentId}/state`. */
   z.strictObject({
     kind: z.literal("set-automation"),
@@ -258,12 +260,18 @@ export const commandCardSchema = z.strictObject({
    * list frozen into the message. `model` is the model picker: the node's catalogue, the model in use, which providers
    * are signed in, and a choice applied through `POST /model` only once the person confirms it. `query` is what the
    * picker searches for first (`/model <words>`). A record of the card, without the page's handlers, draws no picker.
-   * `improvements` is the list `GET /improvements` answers with, read the same way.
+   * `improvements` is the list `GET /improvements` answers with, read the same way. `skill-editor` writes and tests a
+   * new version of one skill through `POST /skill-revisions`.
    */
   picker: z
     .discriminatedUnion("kind", [
       z.strictObject({ kind: z.literal("model"), query: z.string().min(1).max(200).optional() }),
       z.strictObject({ kind: z.literal("improvements") }),
+      z.strictObject({
+        kind: z.literal("skill-editor"),
+        skillName: z.string().min(1).max(200),
+        hypothesisId: z.string().min(1).max(400).optional(),
+      }),
     ])
     .optional(),
   updatedAt: instantSchema,

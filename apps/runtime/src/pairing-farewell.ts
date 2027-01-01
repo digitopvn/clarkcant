@@ -1,5 +1,5 @@
 import type { Instant } from "@clarkcant/contracts";
-import { getPeer } from "@clarkcant/storage";
+import { getPeer, latestInviteBetween } from "@clarkcant/storage";
 
 import { ownerHostText, ownerLocale } from "./host-text.ts";
 import { peerName } from "./machine-names.ts";
@@ -7,8 +7,8 @@ import { noticeText } from "./notice-text.ts";
 import { tryRecordNodeNotice } from "./notices.ts";
 import { endPairing } from "./pairing-end.ts";
 import { PEER_QUESTION_TIMEOUT_MS } from "./mesh-peer-client.ts";
-import { peerEndedUrl } from "./peer-transport.ts";
-import { outboundPeerToken } from "./peers.ts";
+import { peerEndedUrl, peerWithdrawnUrl, readAnswer } from "./peer-transport.ts";
+import { outboundPeerToken, signWithdrawal } from "./peers.ts";
 import type { NodeServices } from "./services.ts";
 
 /**
@@ -37,16 +37,27 @@ export function tellPairingEnded(
 ): void {
   const { db, identity } = services.runtime;
   const ended = getPeer(db, peerNodeId);
+  if (ended === undefined || ended.revokedAt === null) return;
   // One the owner never confirmed may be a stranger under a known machine's name, and this node's token would open that
-  // machine to it.
-  if (ended === undefined || ended.revokedAt === null || ended.trustedAt === null) return;
+  // machine to it. That one is sent a signature instead, which opens nothing.
+  const invite = ended.trustedAt === null ? latestInviteBetween(db, identity.nodeId, peerNodeId) : undefined;
+  const signature = invite === undefined ? undefined : signWithdrawal(identity, { inviteId: invite.inviteId, to: peerNodeId });
+  if (ended.trustedAt === null && signature === undefined) return;
   const endedAt = ended.revokedAt;
+  const message = (endpoint: string): { url: string; headers: Record<string, string>; body?: string } =>
+    invite === undefined
+      ? { url: peerEndedUrl(endpoint), headers: { authorization: `Bearer ${outboundPeerToken(identity.localToken, peerNodeId)}` } }
+      : {
+          url: peerWithdrawnUrl(endpoint),
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ nodeId: identity.nodeId, inviteId: invite.inviteId, signature }),
+        };
   const waits = [...(options.sayAgainMs ?? SAY_AGAIN_MS)];
   const say = async (): Promise<void> => {
     // The token names the pair of machines, not one pairing: said after they were paired again, it would end that one.
     const peer = db.isOpen ? getPeer(db, peerNodeId) : undefined;
     if (peer === undefined || peer.revokedAt !== endedAt) return;
-    if (await answers(peer.endpoint, outboundPeerToken(identity.localToken, peerNodeId), options.fetchImpl ?? fetch)) return;
+    if (await answers(message(peer.endpoint), options.fetchImpl ?? fetch, invite !== undefined)) return;
     const wait = waits.shift();
     if (wait !== undefined) setTimeout(() => void say(), wait).unref();
   };
@@ -54,15 +65,24 @@ export function tellPairingEnded(
 }
 
 /** Whether the machine answered. A refusal is an answer: it is not paired any more, or its version is not told this. */
-async function answers(endpoint: string, token: string, fetchImpl: typeof fetch): Promise<boolean> {
+async function answers(
+  { url, headers, body }: { url: string; headers: Record<string, string>; body?: string },
+  fetchImpl: typeof fetch,
+  withdrawal: boolean,
+): Promise<boolean> {
+  const deadline = AbortSignal.timeout(PEER_QUESTION_TIMEOUT_MS);
   try {
-    const response = await fetchImpl(peerEndedUrl(endpoint), {
+    const response = await fetchImpl(url, {
       method: "POST",
-      headers: { authorization: `Bearer ${token}` },
+      headers,
+      ...(body === undefined ? {} : { body }),
       // A redirect would send this node's token wherever the peer pointed.
       redirect: "error",
-      signal: AbortSignal.timeout(PEER_QUESTION_TIMEOUT_MS),
+      signal: deadline,
     });
+    // Nothing ended there can mean it has not written the pairing down yet: the claimant does so only when its claim is
+    // answered. That is not heard, and is said again.
+    if (withdrawal && response.ok) return !/"ended":\s*false/.test((await readAnswer(response, deadline)) ?? "");
     await response.body?.cancel();
     return response.status < 500;
   } catch {

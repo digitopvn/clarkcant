@@ -79,13 +79,18 @@ test("the Autonomy control lives in the Control tab, and saving it reaches the n
   await page.screenshot({ path: join(EVIDENCE, "autonomy-02-settings.png"), fullPage: true });
 
   // Change it and put it back, so the node this suite shares with the other specs ends where it started.
+  await expect(panel.locator("[data-unsaved]")).toHaveCount(0);
   await policy.locator('[data-segment="confirm"]').click();
+  // Every control around this one applies as it is pressed, so this section says its change has not reached the node.
+  await expect(panel.locator("[data-unsaved]")).toBeVisible();
   await panel.locator("[data-autonomy-save]").click();
   await expect(panel).toContainText("Đã lưu", { timeout: 10_000 });
+  await expect(panel.locator("[data-unsaved]")).toHaveCount(0);
 
   // Back to the segment that means the default it started on, so the next spec in this suite sees one policy and
   // not a node left asking for every effect.
   await policy.locator('[data-segment="auto"]').click();
+  await expect(panel).not.toContainText("Đã lưu");
   await panel.locator("[data-autonomy-save]").click();
   await expect(panel).toContainText("Đã lưu", { timeout: 10_000 });
 });

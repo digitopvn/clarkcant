@@ -528,7 +528,7 @@ Dạng của manifest là `packageManifestSchema` (`packages/contracts/src/insta
 Một facet `instructions` (khai báo, `"schemaVersion": 3`, tối đa một facet mỗi package) mang các quy tắc hướng dẫn có điều kiện theo hợp đồng hướng dẫn của dự án. Việc cài package không áp dụng quy tắc nào: người dùng bật hướng dẫn của một package theo từng dự án, bên trong một root đã được cấp, và Clark chỉ có thể đề nghị việc đó qua `manage_package`, do execution policy quyết định. Quy tắc riêng của dự án được ưu tiên trước, các đoạn hướng dẫn của package dùng chung một phần ngân sách có giới hạn của mỗi lượt, và mỗi đoạn được bao như dữ liệu, bị giữ lại khi vượt quá các lớp dữ liệu của model, được gắn nhãn và ghi audit kèm id và phiên bản của package. Gỡ package sẽ tắt hướng dẫn của nó ở mọi nơi ([open interfaces: package instructions](open-interfaces.vi.md#package-instructions)).
 
 <a id="signal-sources"></a>
-**Nguồn tín hiệu.** Facet `signal-source` (khai báo) cho phép một package mô tả một hệ thống bên ngoài mà sự kiện của nó có thể được các yêu cầu thường trực đáp lại. Facet nêu chế độ `ingress` theo cùng bộ từ mà kênh nhắn tin dùng (`webhook`, `poll`, `long-poll`, `stream`, `gateway`, `relay`, `local-watch`); `entry` là một tài liệu JSON (`signalSourceDocumentSchema`, `packages/contracts/src/signal-source.ts`) cho biết một lượt gửi được xác minh và đọc như thế nào:
+**Nguồn tín hiệu.** Facet `signal-source` (khai báo) cho phép một package mô tả một hệ thống bên ngoài mà sự kiện của nó có thể được các yêu cầu thường trực đáp lại. Facet nêu chế độ `ingress` theo cùng bộ từ mà kênh nhắn tin dùng (`webhook`, `poll`, `long-poll`, `stream`, `gateway`, `relay`, `local-watch`); `entry` là một tài liệu JSON (`signalSourceDocumentSchema`, `packages/contracts/src/signal-source.ts`) cho biết một lượt gửi được xác minh thế nào, hoặc node hỏi sự kiện ở đâu, và một sự kiện được đọc ra sao:
 
 ```json
 { "kind": "signal-source", "id": "monitor", "entry": "signals/monitor.json", "isolation": "declarative", "ingress": "webhook" }
@@ -554,13 +554,32 @@ Không có mã nào của package được chạy. Node nhận lượt gửi, ki
 
 Khi chính sách thực thi yêu cầu hỏi trước khi cài, câu hỏi nêu tên các nguồn sự kiện của package và sự kiện mỗi nguồn báo, đọc từ tệp của package. Với listing mà tệp chưa có trên node này, câu hỏi cho biết package có nguồn sự kiện và tên của chúng đọc được sau khi cài.
 
-Hiện chỉ host `webhook` với HMAC-SHA256, trên mọi nền tảng node chạy được. Một nguồn dùng chế độ `ingress` khác vẫn cài được nhưng không được host, và `clark widget validate` báo lỗi. Bên gửi có ký cả thời điểm gửi thì khai thêm `verify.timestamp`: header mang thời gian Unix tính bằng giây, và phần được ký quanh nó, `<signedPrefix><time><separator><body>` (mặc định: rỗng và `.`). Lượt gửi có thời gian lệch quá năm phút so với đồng hồ của node bị từ chối, nên lượt gửi bị chụp lại không thể phát lại về sau. Với cách ký của Slack:
+Node host `webhook` với HMAC-SHA256 và `poll`, trên mọi nền tảng node chạy được. Một nguồn dùng chế độ `ingress` khác vẫn cài được nhưng không được host, và `clark widget test` báo lỗi. Bên gửi có ký cả thời điểm gửi thì khai thêm `verify.timestamp`: header mang thời gian Unix tính bằng giây, và phần được ký quanh nó, `<signedPrefix><time><separator><body>` (mặc định: rỗng và `.`). Lượt gửi có thời gian lệch quá năm phút so với đồng hồ của node bị từ chối, nên lượt gửi bị chụp lại không thể phát lại về sau. Với cách ký của Slack:
 
 ```json
 { "scheme": "hmac-sha256", "header": "X-Slack-Signature", "prefix": "v0=", "timestamp": { "header": "X-Slack-Request-Timestamp", "separator": ":", "signedPrefix": "v0:" } }
 ```
 
-Node cũ hơn trường này không host nguồn có khai nó. **Cài đặt → Tiện ích** liệt kê các nguồn của package đã cài, kèm đường dẫn nhận, các topic và secret đã được lưu hay chưa. Chưa làm: các chế độ ingress khác, định dạng chữ ký đặt thời gian ngay trong header chữ ký, và việc nêu tên các nguồn của package trên thẻ cài đặt.
+Node cũ hơn trường này không host nguồn có khai nó. **Cài đặt → Tiện ích** liệt kê các nguồn của package đã cài, kèm đường dẫn nhận, các topic và secret đã được lưu hay chưa. Chưa làm: các chế độ `long-poll`, `stream`, `gateway`, `relay` và `local-watch`, và định dạng chữ ký đặt thời gian ngay trong header chữ ký.
+
+**Nguồn được hỏi định kỳ.** Nguồn `poll` không cần địa chỉ mà bên cung cấp gọi tới được: node tự hỏi bên cung cấp. Facet nêu đúng server được hỏi, và tài liệu khai `poll` thay cho `verify`:
+
+```json
+{ "kind": "signal-source", "id": "releases", "entry": "signals/releases.json", "isolation": "declarative", "ingress": "poll",
+  "origins": [{ "origin": "https://api.example.com", "purpose": "Đọc các bản phát hành mới." }] }
+```
+
+```json
+{
+  "schemaVersion": 1,
+  "poll": { "url": "https://api.example.com/releases", "items": "data", "intervalSeconds": 300, "auth": { "header": "Authorization" } },
+  "event": { "id": "uid", "name": "kind", "events": ["published"], "subject": { "type": "release", "id": "uid" } }
+}
+```
+
+URL phải thuộc một trong các `origins` của facet; các origin này được hiển thị như một phần những gì package chạm tới. `items` là đường dẫn tới danh sách trong câu trả lời (bỏ qua khi câu trả lời chính là danh sách), và mỗi phần tử được đọc bằng cùng ánh xạ `event` như một lượt gửi. `intervalSeconds` từ 60 đến 86400, mặc định 300. Khi có `auth`, node chỉ hỏi sau khi người dùng đã lưu khóa của nguồn, và gửi khóa trong header đó sau `prefix` (mặc định `Bearer `); không có `auth` thì không có khóa nào phải hỏi.
+
+Node chỉ hỏi khi có một yêu cầu thường trực đang hoạt động chờ một topic của nguồn. Câu trả lời đầu tiên là mốc bắt đầu: những gì đã có sẵn không tạo ra gì, các phần tử mới về sau được ghi mỗi phần tử một lần. Yêu cầu là một `GET` không theo chuyển hướng, dừng sau 30 giây, đọc tối đa 1 MiB; mọi phần tử của danh sách đều được đọc, theo thứ tự nào cũng được. Mỗi lượt chỉ ghi tối đa 20 sự kiện mới của một nguồn; phần còn lại được giữ lại và ghi tiếp cách nhau một phút, trước khi nguồn được hỏi lại. Node phân giải tên, từ chối nếu có câu trả lời là địa chỉ nội bộ hoặc loopback, và kết nối đúng địa chỉ đã kiểm, trừ khi chủ node đặt `CC_EGRESS_ALLOW_PRIVATE_NETWORK=1`. Câu trả lời ngắn đi rồi dài lại không phát lại gì. Khi không còn yêu cầu nào chờ, yêu cầu thường trực tiếp theo bắt đầu từ một mốc mới. Khóa gắn với origin nhận nó, nên bản cập nhật đổi địa chỉ sẽ hỏi lại khóa. Lý do một lần hỏi thất bại được báo bằng câu chữ cố định, không kèm yêu cầu. Nguồn lỗi liên tục được hỏi thưa hơn, và sau ba lần lỗi liền nhau node báo một lần trong hộp thư.
 
 Manifest là proposal metadata của package; tự nó không cấp các host capability mà package yêu cầu. Install record bổ sung resolved versions/digests, transitive dependencies, target node, auth/data recipients và approved grants. Fields có schema strict, no arbitrary lifecycle script auto-run. Ngoại lệ duy nhất là loại facet: kể từ host có quy tắc này, facet có loại mà host không biết sẽ được bỏ qua và báo là đã khai báo nhưng không hiểu, chứ không làm cả package bị từ chối; facet đó không chạy và không được cấp gì, lane nó khai báo chỉ có thể nâng lane dùng để cấp các capability của package, và generation đã cài ghi lại facet đó nên nó vẫn không hoạt động kể cả khi host sau này hiểu loại ấy. Khi đó host đề nghị bật nó trong hộp thư, kèm lane và phạm vi tiếp cận, và chỉ bật khi người dùng đồng ý; nó cũng được bật khi package được cập nhật lên version khác hoặc được gỡ rồi cài mới (cài lại cùng version đang chạy, hay khôi phục nó, vẫn giữ bản ghi). Loại facet mới được thêm mà không tăng `schemaVersion`; trường mới thì cần tăng. Các host cũ hơn vẫn từ chối package như vậy ([widget development §4](widget-development.vi.md#4-package-manifest)).
 

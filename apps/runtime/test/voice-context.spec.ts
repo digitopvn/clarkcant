@@ -314,4 +314,79 @@ describe("voice context over the voice socket", () => {
     const revisions = adapter.contextUpdates.map((update) => update.revision);
     expect(revisions).toEqual([...new Set(revisions)].sort((a, b) => a - b));
   });
+
+  /** A second socket on the same node, as a client that closed voice and opened it again. */
+  async function reconnect(conversationId: string): Promise<Record<string, unknown>[]> {
+    // The node closes the socket itself when it withdraws a session, so there may be nothing left to wait for.
+    if (client.readyState !== WebSocket.CLOSED) {
+      const gone = new Promise((resolve) => client.once("close", resolve));
+      client.close();
+      await gone;
+    }
+    adapter = new FixtureLiveAdapter();
+    client = new WebSocket(`ws://127.0.0.1:${(server.address() as AddressInfo).port}/voice`);
+    const frames: Record<string, unknown>[] = [];
+    client.on("message", (data, binary) => { if (!binary) frames.push(JSON.parse(data.toString()) as Record<string, unknown>); });
+    await new Promise((resolve) => client.once("open", resolve));
+    client.send(JSON.stringify({ type: "auth", token: TOKEN, conversationId }));
+    return frames;
+  }
+
+  it("rebuilds from the node's records on reconnect, with nothing of what the last session was told", async () => {
+    await open();
+    await vi.waitFor(() => expect(adapter.contextUpdates).toHaveLength(1));
+    const widget = pinTable("pin_1");
+    client.send(JSON.stringify({ type: "focus", instanceId: widget }));
+    await vi.waitFor(() => expect(focused()).toBe(widget));
+
+    db.prepare("DELETE FROM pins WHERE pin_id = 'pin_1'").run();
+    createConversation(db, { conversationId: "conv_other" as never, homeNodeId: NODE, title: "Other", at: AT });
+    await reconnect("conv_other");
+    await vi.waitFor(() => expect(adapter.contextUpdates).toHaveLength(1));
+    // A new provider session counts from one and is told only about the conversation it is in.
+    expect(adapter.contextUpdates[0]!.revision).toBe(1);
+    const sent = JSON.stringify(adapter.contextUpdates);
+    expect(sent).toContain("conv_other");
+    expect(sent).not.toContain("conv_ctx");
+    expect(sent).not.toContain(widget);
+  });
+
+  it("states nothing about a conversation the node no longer answers for when voice is opened again", async () => {
+    const frames = await open();
+    await vi.waitFor(() => expect(adapter.contextUpdates).toHaveLength(1));
+    db.prepare("DELETE FROM conversation_authority WHERE conversation_id = ?").run("conv_ctx");
+    await vi.waitFor(() => expect(frames).toContainEqual(expect.objectContaining({ type: "denied", code: "VOICE_CONTEXT_CHANGED" })));
+    await reconnect("conv_ctx");
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(adapter.contextUpdates).toHaveLength(0);
+  });
+
+  it("sends nothing to a provider that cannot take context mid-session, and keeps the session open", async () => {
+    await open();
+    await vi.waitFor(() => expect(adapter.contextUpdates).toHaveLength(1));
+    const first = client;
+    const unsupported = new FixtureLiveAdapter();
+    Object.defineProperty(unsupported, "context", { value: undefined });
+    await gateway.close();
+    first.close();
+    await new Promise((resolve) => server.close(resolve));
+    server = createServer();
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    adapter = unsupported;
+    gateway = attachVoiceGateway({
+      server, services, credential: () => "fixture", createAdapter: () => adapter,
+      contextBudget: { debounceMs: 5, refreshMs: 20 },
+    });
+    client = new WebSocket(`ws://127.0.0.1:${(server.address() as AddressInfo).port}/voice`);
+    const frames: Record<string, unknown>[] = [];
+    client.on("message", (data, binary) => { if (!binary) frames.push(JSON.parse(data.toString()) as Record<string, unknown>); });
+    await new Promise((resolve) => client.once("open", resolve));
+    client.send(JSON.stringify({ type: "auth", token: TOKEN, conversationId: "conv_ctx" }));
+    await vi.waitFor(() => expect(frames).toContainEqual(expect.objectContaining({ type: "ready" })));
+    client.send(JSON.stringify({ type: "focus", instanceId: pinTable("pin_1") }));
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(adapter.contextUpdates).toHaveLength(0);
+    expect(frames).not.toContainEqual(expect.objectContaining({ type: "denied" }));
+    expect(client.readyState).toBe(WebSocket.OPEN);
+  });
 });

@@ -252,6 +252,9 @@ describe("the 50-notice cap", () => {
 describe("a decide failure", () => {
   it("is certain about expired and already-decided, from the gateway's code alone", () => {
     expect(decideFailureCategory(gatewayError("APPROVAL_EXPIRED", "too late"))).toBe("expired");
+    // Refused before anything is recorded, so it is never worded as approved-and-not-installed.
+    expect(decideFailureCategory(gatewayError("EMERGENCY_STOPPED", "resume first"))).toBe("stopped");
+    expect(decideFailureMessageKey("stopped", undefined)).toBe("stopLatch.decideRefused");
     expect(decideFailureCategory(gatewayError("APPROVAL_ALREADY_DECIDED", "already decided"))).toBe("alreadyDecided");
   });
 

@@ -6,13 +6,13 @@ import {
   nodeIdSchema,
   readPeerFeatures,
 } from "@clarkcant/contracts";
-import { type Database, type PeerRecord, livePeerAllowance } from "@clarkcant/storage";
+import { type Database, type PeerRecord, livePeerAllowance, rememberUsedInvite, transaction } from "@clarkcant/storage";
 
 import { type Exposure, isLoopbackName, pageAddress } from "./exposure.ts";
 import { fingerprintOf } from "./node.ts";
 import { invitesToCompare, pairingComparison, readPairingSalt } from "./pairing-comparison.ts";
 import { peerClaimUrl, peerOrigin, readAnswer, sanitizeDeliveryError } from "./peer-transport.ts";
-import { type PairingDeps, peer as findPeer, recordAcceptedClaim, selfOfferFor } from "./peers.ts";
+import { type PairingDeps, peer as findPeer, recordAcceptedClaim, selfOfferFor, NODE_ID_TAKEN_MESSAGE, heldByAnotherKey, signClaim } from "./peers.ts";
 
 /**
  * Joining a machine whose pairing code a person brought here.
@@ -40,6 +40,8 @@ export type JoinRefusalCode =
   | "INVITE_UNKNOWN"
   | "INVITE_EXPIRED"
   | "INVITE_ALREADY_CLAIMED"
+  /** A trusted machine with another key already has the id the code names, on this side or on the other. */
+  | "NODE_ID_TAKEN"
   /** The other machine refused for a reason this build has no word for. */
   | "REFUSED";
 
@@ -48,7 +50,7 @@ export type JoinOutcome = { ok: true; peer: PeerRecord } | { ok: false; code: Jo
 /** How far ahead of the other machine's clock this one's may be before a code that is still good is refused here. */
 const CLOCKS_APART_MS = 60 * 60_000;
 
-const ISSUER_REFUSALS: ReadonlySet<string> = new Set(["INVITE_UNKNOWN", "INVITE_EXPIRED", "INVITE_ALREADY_CLAIMED"]);
+const ISSUER_REFUSALS: ReadonlySet<string> = new Set(["INVITE_UNKNOWN", "INVITE_EXPIRED", "INVITE_ALREADY_CLAIMED", "NODE_ID_TAKEN"]);
 
 export async function joinWithCode(
   deps: PairingDeps,
@@ -71,18 +73,23 @@ export async function joinWithCode(
   } catch {
     return refuse("CODE_UNREADABLE", "the address in that code is not one a machine can be reached at");
   }
+  // A code proves no key, so under the id of a machine still trusted none is taken, whatever fingerprint it names.
+  if (heldByAnotherKey(deps.db, invite.issuerNodeId, () => false)) {
+    return refuse("NODE_ID_TAKEN", NODE_ID_TAKEN_MESSAGE);
+  }
   const own = readOwnEndpoint(input.endpoint, theirs);
   if (!own.ok) return refuse("ENDPOINT_NEEDED", own.message);
 
   const deadline = AbortSignal.timeout(client.timeoutMs ?? JOIN_TIMEOUT_MS);
   const self = selfOfferFor(deps, own.endpoint, invite.issuerNodeId);
+  const signature = signClaim(deps.identity, { inviteId: invite.inviteId, to: invite.issuerNodeId, offer: self });
   let response: Response;
   let text: string | undefined;
   try {
     response = await (client.fetchImpl ?? fetch)(peerClaimUrl(invite.endpoint), {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ inviteId: invite.inviteId, node: self, compares: true }),
+      body: JSON.stringify({ inviteId: invite.inviteId, node: self, compares: true, ...(signature === undefined ? {} : { signature }) }),
       // The code names one address. Anywhere it is sent on to is not the machine the person is looking at.
       redirect: "error",
       signal: deadline,
@@ -114,22 +121,26 @@ export async function joinWithCode(
   if (salt === undefined && invitesToCompare(invite.inviteId)) {
     return refuse("COMPARISON_MISSING", "the machine that made the code shows a number to compare, and the answer came without it, so something in between changed it; nothing was paired here, and that machine must not be told to trust this one");
   }
-  recordAcceptedClaim(deps, {
-    offer: {
-      nodeId: invite.issuerNodeId,
-      label: read("label"),
-      endpoint: theirs.origin,
-      publicKey: read("publicKey"),
-      fingerprint: invite.fingerprint,
-      ...(features === undefined ? {} : { features }),
-    },
-    tokenHash,
-    ...(salt === undefined ? {} : {
-      comparison: pairingComparison({
-        inviteId: invite.inviteId, salt, joiner: self,
-        issuer: { nodeId: invite.issuerNodeId, publicKey: read("publicKey"), endpoint: invite.endpoint, tokenHash },
+  // One write: the pairing, and the introduction that ending it before it is confirmed names to the other machine.
+  transaction(deps.db, () => {
+    recordAcceptedClaim(deps, {
+      offer: {
+        nodeId: invite.issuerNodeId,
+        label: read("label"),
+        endpoint: theirs.origin,
+        publicKey: read("publicKey"),
+        fingerprint: invite.fingerprint,
+        ...(features === undefined ? {} : { features }),
+      },
+      tokenHash,
+      ...(salt === undefined ? {} : {
+        comparison: pairingComparison({
+          inviteId: invite.inviteId, salt, joiner: self,
+          issuer: { nodeId: invite.issuerNodeId, publicKey: read("publicKey"), endpoint: invite.endpoint, tokenHash },
+        }),
       }),
-    }),
+    });
+    rememberUsedInvite(deps.db, { ...invite, createdAt: deps.now() }, deps.identity.nodeId, deps.now());
   });
   // Read back, so what is shown went through the same cleaning as everything a peer says of itself.
   const peer = findPeer(deps, invite.issuerNodeId);
@@ -152,6 +163,7 @@ const ISSUER_MESSAGES: Readonly<Record<string, string>> = {
   INVITE_UNKNOWN: "the other machine does not know that code; make a new one there",
   INVITE_EXPIRED: "that code has run out; make a new one on the other machine",
   INVITE_ALREADY_CLAIMED: "that code was already used; make a new one on the other machine",
+  NODE_ID_TAKEN: "the other machine already trusts one under this id and could not tell that this is it; end that pairing there first",
 };
 
 /**

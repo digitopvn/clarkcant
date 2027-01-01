@@ -199,9 +199,12 @@ export async function answerCommand(context: CommandContext): Promise<number> {
 export async function improvementsCommand(context: CommandContext): Promise<number> {
   const answer = context.expectOk(await context.call("GET", "/improvements")) as ImprovementsResponse;
   context.print(answer, () =>
-    answer.hypotheses.length === 0
-      ? `Nothing has recurred often enough in the last ${String(answer.windowDays)} days to suggest a change.`
-      : answer.hypotheses.map((hypothesis) => `${hypothesis.finding}\n  ${hypothesis.proposedChange}`).join("\n"),
+    [
+      answer.hypotheses.length === 0
+        ? `Nothing has recurred often enough in the last ${String(answer.windowDays)} days to suggest a change.`
+        : answer.hypotheses.map((hypothesis) => `${hypothesis.finding}\n  ${hypothesis.proposedChange}`).join("\n"),
+      ...(answer.dismissed === 0 ? [] : [`${String(answer.dismissed)} dismissed (type /improvements restore in the app to show them).`]),
+    ].join("\n"),
   );
   return 0;
 }

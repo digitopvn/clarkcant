@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 
 import {
+  REACH_EXPANSION_ALTERNATIVES_MAX,
+  REACH_EXPANSION_LIST_MAX,
   REACH_EXPANSION_VERSION,
   acquisitionPlanSchema,
   canonicalReach,
@@ -12,11 +14,13 @@ import {
   riskLaneFor,
   verifiablePackageSourceSchema,
   type AcquisitionPlan,
+  type CapabilityRef,
   type DirectoryEntry,
   type Instant,
   type ReachExpansionPlan,
   type RiskLane,
 } from "@clarkcant/contracts";
+import { parseManifest, readPackageFile } from "@clarkcant/core";
 
 /**
  * What installing one directory listing would reach, as a reach-expansion option, and which of several listings
@@ -35,10 +39,32 @@ export function listingBinding(entry: DirectoryEntry): string {
 }
 
 /**
+ * The capabilities a listing's package asks to use, read from its files where this node holds them (a local source).
+ * Empty for a package that is not fetched yet, which is then asked about each capability after it is installed.
+ */
+export function listedCapabilities(entry: DirectoryEntry): CapabilityRef[] {
+  if (entry.source.kind !== "local") return [];
+  const file = readPackageFile({ entry: { source: entry.source }, relativePath: "clarkcant.json" });
+  if (!file.ok) return [];
+  try {
+    const parsed = parseManifest(JSON.parse(file.bytes.toString("utf8")), {});
+    const refs = parsed.ok ? parsed.manifest.requestedCapabilities : [];
+    // Never cut short: a list too long to show whole is not consented to.
+    return refs.length > REACH_EXPANSION_LIST_MAX ? [] : [...refs];
+  } catch {
+    return [];
+  }
+}
+
+/**
  * The option a listing offers, or undefined when it cannot be put as one a person could read and decide: a source that
  * names no exact bytes, or a reach too long for one question.
  */
-export function acquisitionOptionFor(entry: DirectoryEntry, nodeId: string): AcquisitionPlan | undefined {
+export function acquisitionOptionFor(
+  entry: DirectoryEntry,
+  nodeId: string,
+  capabilities: readonly CapabilityRef[] = [],
+): AcquisitionPlan | undefined {
   const source = verifiablePackageSourceSchema.safeParse(entry.source);
   if (!source.success) return undefined;
   const reach = entry.declaredReach ?? declaredReachOf({ facets: [] });
@@ -62,9 +88,11 @@ export function acquisitionOptionFor(entry: DirectoryEntry, nodeId: string): Acq
     summary: `Install ${name}.`,
     acquisition: { kind: "package", source: source.data },
     location: { nodeId: nodeIdSchema.parse(nodeId) },
-    provides: [],
+    // Named only where the package's files can be read before it is installed; the yes covers exactly these.
+    provides: [...capabilities],
     actions: [
       { kind: "install", summary: `Install ${name}` },
+      ...(capabilities.length === 0 ? [] : [{ kind: "enable", summary: `Let it use ${capabilities.join(", ")}`.slice(0, 300) }]),
       ...(credentials.length === 0 ? [] : [{ kind: "connect", summary: "Give it the credential or account it asks for" }]),
     ],
     reach: {
@@ -102,15 +130,30 @@ export function leastReachFirst(a: GapOption, b: GapOption): number {
   );
 }
 
-/** The one question a gap raises: the option recommended, asked for once. */
-export function gapReachPlan(input: { planId: string; goal: string; option: AcquisitionPlan; at: Instant }): ReachExpansionPlan {
+/**
+ * The one question a gap raises: the option recommended, with the other real choices beside it.
+ *
+ * A yes may be kept for the task or as a standing preference, except for code that runs unconfined on this machine,
+ * which is asked about every time.
+ */
+export function gapReachPlan(input: {
+  planId: string;
+  goal: string;
+  option: AcquisitionPlan;
+  alternatives?: readonly AcquisitionPlan[];
+  taskId?: string;
+  at: Instant;
+}): ReachExpansionPlan {
+  // Offered when any choice may be remembered; `consentScopesFor` then keeps an unconfined one to this once.
+  const asksEveryTime = [input.option, ...(input.alternatives ?? [])].every((one) => one.trustLane === "trusted-native");
   return reachExpansionPlanSchema.parse({
     version: REACH_EXPANSION_VERSION,
     planId: reachExpansionPlanIdSchema.parse(input.planId),
     goal: input.goal.slice(0, GOAL_MAX),
+    ...(input.taskId === undefined ? {} : { taskId: input.taskId }),
     recommended: input.option,
-    alternatives: [],
-    consentOptions: ["once"],
+    alternatives: (input.alternatives ?? []).slice(0, REACH_EXPANSION_ALTERNATIVES_MAX),
+    consentOptions: asksEveryTime ? ["once"] : ["once", ...(input.taskId === undefined ? [] : ["task"]), "standing"],
     createdAt: input.at,
   });
 }

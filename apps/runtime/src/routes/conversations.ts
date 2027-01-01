@@ -157,6 +157,8 @@ import {
   raisedByModelTurn,
 } from "../continue-after-interaction.ts";
 import { deliverChannelReply } from "../channels/channel-reply-delivery.ts";
+import { channelDeliveryDigest, parseChannelDeliveryPayload, refuseHeldDelivery, releaseHeldDelivery } from "../delivery-router.ts";
+import { parsePublishPayload, publishDigest } from "../core-improvement-publish.ts";
 import { referenceIdentity, resolveComposerReferences } from "../composer-references.ts";
 import {
   type InteractionDeps, answerQuestion, askQuestionAgain, AGENT_SYMBOL_QUESTION, cancelQuestion, FOLLOW_UP_QUESTION, PROJECT_LOOKUP_QUESTION, README_QUESTION, SYMBOL_QUESTION, WORK_QUESTION,
@@ -1042,9 +1044,9 @@ export function startBackgroundWork(
   const maxTokens = options.maxTokens;
   const data = options.data;
   const pilot = services.durablePilot;
-  // The pilot takes neither host-read data nor a token budget, so work with either stays on the Pi worker.
+  // The pilot takes no host-read data, so work with it stays on the Pi worker.
   const backend: ExecutionBackendId =
-    options.backend ?? (pilot !== undefined && data === undefined && maxTokens === undefined ? "pi-durable" : "pi-coding-agent");
+    options.backend ?? (pilot !== undefined && data === undefined ? "pi-durable" : "pi-coding-agent");
   if (backend === "pi-durable" && pilot === undefined) return { refusal: say().noModel };
   const submitted = nodeWork().submitBackground({
     ...(options.workId === undefined ? {} : { workId: options.workId }),
@@ -1063,7 +1065,7 @@ export function startBackgroundWork(
     },
     run: async (signal, workId) => {
       try {
-        const said = backend === "pi-durable" && pilot !== undefined ? await pilot.run({ workId, text, signal }) : await control.runInBackground({
+        const said = backend === "pi-durable" && pilot !== undefined ? await pilot.run({ workId, text, signal, ...(maxTokens === undefined ? {} : { maxTokens }) }) : await control.runInBackground({
           workId,
           conversationId,
           principal,
@@ -1671,7 +1673,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       const parsed = readJson(request);
       if (!parsed.ok) return parsed.response;
       const conversationId =
-        deps.newConversationId?.() ?? `conv_${runtime.identity.nodeId.slice(5, 13)}_${Date.now().toString(36)}`;
+        deps.newConversationId?.() ?? `conv_${runtime.identity.nodeId.slice(5, 13)}_${Date.now().toString(36)}${randomBytes(3).toString("hex")}`;
       const title = typeof parsed.value.title === "string" ? parsed.value.title.slice(0, 200) : undefined;
       createConversation(runtime.db, {
         conversationId,
@@ -2949,8 +2951,10 @@ export async function decideApprovalForNode(
   const homepage = isOpenHomepagePayload(payload);
   const machineSearch = isMachineSearchPayload(payload);
   const channelTool = parseChannelToolPayload(payload);
+  const heldDelivery = parseChannelDeliveryPayload(payload);
+  const publication = parsePublishPayload(payload);
   const command = !(capabilityCall || tilePolicyChange || instructionsChange || artifactWrite || widgetPerform || homepage ||
-    machineSearch || channelTool !== undefined);
+    machineSearch || channelTool !== undefined || heldDelivery !== undefined || publication !== undefined);
   const locale = preferredAppIntentLocale({ db: services.runtime.db, now: () => input.at }, services.runtime.identity.ownerPrincipalId);
   /*
    * Hand the outcome back to the agent (`continue-after-interaction.ts`). A command's output is what the model needs to
@@ -2987,7 +2991,13 @@ export async function decideApprovalForNode(
     // A record rather than a sentence, because the card reads its decision from the transcript: a refusal written
     // only as text left the card offering Approve and Deny again after it had been denied.
     const say = hostText(locale).tasks;
-    const refused = channelTool !== undefined
+    if (heldDelivery !== undefined) refuseHeldDelivery(services, { payload: heldDelivery, now: () => input.at });
+    const publicationRefused = publication === undefined ? undefined : services.taskDispatch?.refusePublication(publication)[0];
+    const refused = publicationRefused?.type === "text"
+      ? publicationRefused.content
+      : heldDelivery !== undefined
+      ? hostText(locale).delivery.released("refused", heldDelivery.provider)
+      : channelTool !== undefined
       ? hostText(locale).channels.toolRefused
       : homepage
       ? hostText(locale).approvals.homepage.denied
@@ -3043,6 +3053,57 @@ export async function decideApprovalForNode(
         data: fitHead(`${decided.approval.operationDescription}\n${payload}`, 2_000),
       })),
     };
+  }
+
+  if (publication !== undefined) {
+    // Hashed again: what is pushed is what the card showed.
+    if (publishDigest(payload) !== decided.approval.operationDigest || services.taskDispatch === undefined) {
+      answerCard((words) => words.approvedNotRun("APPROVAL_FORGED"));
+      return { ok: false, code: "APPROVAL_FORGED", message: "the approved publication is not the one the card showed" };
+    }
+    const blocks = await services.taskDispatch.publishApproved(publication);
+    appendHostReply(services, {
+      conversationId: input.conversationId,
+      blocks: [
+        {
+          type: "tool-activity",
+          toolCallId: `publish-${input.approvalId}`,
+          name: "decide_approval",
+          label: hostText(locale).approvals.publicationDecided,
+          status: "done",
+          args: { approvalId: input.approvalId, decision: "granted" },
+          startedAt: input.at,
+          endedAt: input.at,
+        },
+        ...blocks,
+      ],
+      at: input.at,
+    });
+    return { ok: true };
+  }
+
+  if (heldDelivery !== undefined) {
+    // Hashed again: the words sent are the ones the card showed.
+    const outcome = channelDeliveryDigest(payload) === decided.approval.operationDigest
+      ? await releaseHeldDelivery(services, { payload: heldDelivery, conversationId: input.conversationId, now: () => input.at })
+      : "no-longer-due";
+    appendHostReply(services, {
+      conversationId: input.conversationId,
+      blocks: [
+        {
+          type: "tool-activity",
+          toolCallId: `delivery-${input.approvalId}`,
+          name: "decide_approval",
+          label: hostText(locale).delivery.released(outcome, heldDelivery.provider),
+          status: outcome === "sent" ? "done" : "failed",
+          args: { approvalId: input.approvalId, decision: "granted" },
+          startedAt: input.at,
+          endedAt: input.at,
+        },
+      ],
+      at: input.at,
+    });
+    return { ok: true, outcome };
   }
 
   if (channelTool !== undefined) {

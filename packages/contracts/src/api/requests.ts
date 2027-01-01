@@ -218,7 +218,7 @@ export const installPackageBody = z.looseObject({
   sourceId: z.string().max(120).optional(),
   requestedCapabilityRefs: z.array(z.string()).optional(),
 });
-export const installDecisionBody = z.looseObject({ decision, digest: z.string().min(1) });
+export const installDecisionBody = z.looseObject({ decision, digest: z.string().min(1), candidateId: z.string().min(1).optional(), scope: z.enum(["once", "task", "standing"]).optional() });
 export const turnOffInstructionsBody = z.looseObject({ packageId: z.string().min(1), project: z.string().min(1) });
 export const widgetDevPlaceBody = z.strictObject({
   conversationId: z.string().min(1).max(200),
@@ -239,7 +239,8 @@ const peerIdentity = z.looseObject({
   features: z.array(z.string()).optional(),
 });
 export const peerRecordBody = z.looseObject({ node: peerIdentity });
-export const peerClaimBody = z.looseObject({ inviteId: z.string().min(1), node: peerIdentity, compares: z.boolean().optional() });
+export const peerClaimBody = z.looseObject({ inviteId: z.string().min(1), node: peerIdentity, compares: z.boolean().optional(), signature: z.string().optional() });
+export const peerWithdrawnBody = z.looseObject({ nodeId: z.string().min(1), inviteId: z.string().min(1), signature: z.string().min(1) });
 export const peerSignalBody = z.looseObject({
   id: z.string().min(1),
   topic: z.string().min(1),

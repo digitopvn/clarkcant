@@ -1,8 +1,9 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 
-import { GatewayError, type GatewayClient } from "./api.ts";
+import type { GatewayClient } from "./api.ts";
 import type { MessageKey } from "./i18n/messages.ts";
 import type { ModelChoiceState, ModelChoices, ModelPickerPort } from "./model-picker.tsx";
+import { refusalReason, languageOf } from "./node-view-refusal.ts";
 
 /**
  * What the model picker reads and does, from one client: the `/model` card, and the step a sign-in offers next — in a
@@ -45,7 +46,7 @@ export function useModelPickerPort(client: GatewayClient, t: (key: MessageKey) =
                 status: "failed",
                 model,
                 // The node's own words for a refusal (a signed-out provider, a model no longer offered), without its code.
-                message: error instanceof GatewayError ? error.reason : error instanceof Error ? error.message : t("commandCard.failed"),
+                message: error instanceof Error ? refusalReason(error, languageOf(t)) : t("commandCard.failed"),
               },
             })),
         )

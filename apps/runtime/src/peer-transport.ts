@@ -217,6 +217,11 @@ export function peerEndedUrl(endpoint: string): string {
   return new URL("/peers/ended", peerOrigin(endpoint)).toString();
 }
 
+/** Where a peer hears that this node ended a pairing this node had not confirmed. */
+export function peerWithdrawnUrl(endpoint: string): string {
+  return new URL("/peers/withdrawn", peerOrigin(endpoint)).toString();
+}
+
 /** Where a peer takes a claim to an invitation it issued. */
 export function peerClaimUrl(endpoint: string): string {
   return new URL("/peers/claim", peerOrigin(endpoint)).toString();

@@ -32,6 +32,10 @@ import {
   confirmPeer,
   createInvite,
   peer as findPeer,
+  heldByAnotherKey,
+  NODE_ID_TAKEN_MESSAGE,
+  peerEndingPairing,
+  peerWithdrawingPairing,
   peers as listPeers,
   outboundPeerToken,
   recordAcceptedClaim,
@@ -402,13 +406,14 @@ function parseRecordedOutcome(responseJson: string): RecordedOutcome {
  * is a conflict with the state of the world rather than a mistake in the request.
  */
 const CLAIM_REFUSAL_STATUS: Record<
-  "INVITE_UNKNOWN" | "INVITE_EXPIRED" | "INVITE_ALREADY_CLAIMED" | "FINGERPRINT_MISMATCH",
+  "INVITE_UNKNOWN" | "INVITE_EXPIRED" | "INVITE_ALREADY_CLAIMED" | "FINGERPRINT_MISMATCH" | "NODE_ID_TAKEN",
   number
 > = {
   INVITE_UNKNOWN: 404,
   FINGERPRINT_MISMATCH: 400,
   INVITE_EXPIRED: 409,
   INVITE_ALREADY_CLAIMED: 409,
+  NODE_ID_TAKEN: 409,
 };
 
 /**
@@ -429,7 +434,9 @@ export function handlePeerUplinkRoutes(input: PeerUplinkDeps): GatewayResponse |
         "a claim must carry the invite id and the claimant's node id, label, endpoint, public key, fingerprint and token hash",
       );
     }
-    const outcome = claimInviteFrom(pairing, { inviteId: offer.inviteId, offer: offer.peer, compares: parsed.value["compares"] === true });
+    const outcome = claimInviteFrom(pairing, { inviteId: offer.inviteId, offer: offer.peer, compares: parsed.value["compares"] === true,
+      ...(typeof parsed.value["signature"] === "string" ? { signature: parsed.value["signature"] } : {}),
+    });
     if (!outcome.ok) {
       // A used invite and an expired one are conflicts; an unknown id is not found. Collapsing them
       // would hide a stolen invitation behind an ordinary 404.
@@ -448,9 +455,22 @@ export function handlePeerUplinkRoutes(input: PeerUplinkDeps): GatewayResponse |
 
   if (request.method === "POST" && request.path === "/peers/ended") {
     // The peer ended the pairing on its side. Only the one the token names, and there is nothing in it to read.
-    const peer = authenticatePeer(pairing, bearer(request.headers));
-    if (peer === undefined) return fail(401, "UNAUTHENTICATED", "a confirmed peer token is required to end a pairing with this node");
+    const peer = peerEndingPairing(pairing, bearer(request.headers));
+    if (peer === undefined) return fail(401, "UNAUTHENTICATED", "a peer token is required to end a pairing with this node");
     return json(200, { ended: input.onPairingEnded(peer.peerNodeId) });
+  }
+
+  if (request.method === "POST" && request.path === "/peers/withdrawn") {
+    // The peer ended a pairing it never confirmed, so it was never given a reason to send a token.
+    const parsed = readJson(request);
+    if (!parsed.ok) return parsed.response;
+    const { nodeId, inviteId, signature } = parsed.value;
+    if (typeof nodeId !== "string" || typeof inviteId !== "string" || typeof signature !== "string" || !nodeId || !inviteId || !signature) {
+      return fail(400, "INVALID_SCHEMA", "a withdrawal needs nodeId, inviteId and signature");
+    }
+    const peer = peerWithdrawingPairing(pairing, { nodeId, inviteId, signature });
+    // One answer for every refusal of a complete request, so it says nothing about which machines or invitations this node knows.
+    return json(200, { ended: peer === undefined ? false : input.onPairingEnded(peer.peerNodeId) });
   }
 
   if (request.method === "POST" && request.path === "/peers/messages") {
@@ -665,6 +685,9 @@ export function handlePairingRoutes(input: PairingRouteDeps): GatewayResponse | 
     const offer = readPeerOffer(node as Record<string, unknown>);
     if (offer === undefined) {
       return fail(400, "INVALID_SCHEMA", "a peer identity needs a node id, label, endpoint, public key, fingerprint and token hash");
+    }
+    if (heldByAnotherKey(pairing.db, offer.nodeId, (held) => held.publicKey === offer.publicKey)) {
+      return fail(409, "NODE_ID_TAKEN", NODE_ID_TAKEN_MESSAGE);
     }
     const recorded = recordAcceptedClaim(pairing, {
       offer: {

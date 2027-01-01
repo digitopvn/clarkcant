@@ -20,6 +20,7 @@ import {
 } from "@clarkcant/core";
 
 import { ownerLocale } from "../host-text.ts";
+import { takeBackConsentsForPackage } from "../reach-consents.ts";
 import type { PackageInstallDeps } from "./package-install.ts";
 import { forgetPackageInstructionsQuietly } from "./package-instructions.ts";
 import { packageName, packageRefusalText } from "./package-refusal-text.ts";
@@ -184,6 +185,10 @@ export function changePackage(
             outcome.heldBy,
           );
     return { kind: "refused", status: REFUSAL_STATUS[outcome.code], code: outcome.code, message };
+  }
+
+  if (input.action === "uninstall") {
+    takeBackConsentsForPackage(deps.runtime.db, deps.runtime.identity.nodeId, [...new Set([input.packageId, outcome.packageId, ...aliases])]);
   }
 
   // An uninstalled package's services stop, a restored or rolled-back one's start from the generation now active.

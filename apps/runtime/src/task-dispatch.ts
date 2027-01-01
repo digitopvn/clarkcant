@@ -1,3 +1,5 @@
+import type { CapabilityInvokeDeps } from "./application/capability-invoke.ts";
+import { createRoutineCapabilityBroker, routineCapabilityBriefs } from "./routine-capabilities.ts";
 import type { ChildProcess } from "node:child_process";
 import { lstatSync, realpathSync, statSync } from "node:fs";
 import { rm } from "node:fs/promises";
@@ -73,15 +75,18 @@ import {
   type ManagedDiffStatus,
   type ManagedWorktree,
 } from "@clarkcant/project-work";
-import { appendAuditEvent, getPeerAllowance, getPersistentIntent, getTask, livePeerAllowance, oneRow, parseJson, recordRun, transaction, type Database } from "@clarkcant/storage";
+import { allRows, appendAuditEvent, recordNotification, getPeerAllowance, getPersistentIntent, getTask, livePeerAllowance, oneRow, parseJson, recordRun, transaction, type Database } from "@clarkcant/storage";
 
 import { preferredAppIntentLocale } from "./app-intents.ts";
 import { fitHead } from "./card-text.ts";
 import { GITHUB_TOKEN_SECRET_NAME } from "@clarkcant/signal-sources";
 
 import { commandEnvironment } from "./child-env.ts";
-import { coreImprovementCommandRefusal, PR_BODY_FILE } from "./core-improvement.ts";
-import { type RunGh, checkPullRequest, pullRequestText } from "./core-improvement-pull-request.ts";
+import { coreImprovementCommandRefusal, evidenceOf, PR_BODY_FILE } from "./core-improvement.ts";
+import { type RunGh, checkPullRequest, pullRequestNews, pullRequestText, runGh } from "./core-improvement-pull-request.ts";
+import {
+  type PublishPayload, type RunGit, heldText, publicationDescription, publishDigest, publishPayload, reviewImprovement, sendImprovement,
+} from "./core-improvement-publish.ts";
 import { madeReadmeDraft } from "./delegated-inputs.ts";
 import { hostText } from "./host-text.ts";
 import type { BackgroundFallback } from "./model-turn.ts";
@@ -303,6 +308,8 @@ export interface TaskDispatcherDeps {
   conductor: ConductorDeps;
   /** How the host asks GitHub whether a core-improvement pull request exists. Absent means the `gh` on this machine. */
   runGh?: RunGh;
+  /** Runs `git` for the host's own publication of a coding agent's work on ClarkCant. */
+  runGit?: RunGit;
   readmeImages?: ImageDraftHost;
   websiteProjects?: ProjectFinderDeps;
   /** Local project index for timers, explicit edits of a selected symbol, and work given to a coding agent. */
@@ -435,6 +442,8 @@ export interface TaskDispatcherDeps {
    * click into the task's effect ledger.
    */
   browser?: () => TaskBrowserHost | undefined;
+  /** How a routine with no folder calls the capabilities it was given. Absent, such a task is refused. */
+  capabilities?: () => CapabilityInvokeDeps;
   /**
    * Reported when a finished task's worktree could not be taken away, which is what happens when it holds changes
    * nobody committed: those exist nowhere else, so they are kept and the person is told where.
@@ -462,6 +471,10 @@ type RootPlan =
       checkedRepositories?: ReadonlyMap<string, string> }
   | { ok: false; refusal: DispatchRefusal };
 
+/** How often, and for how long after the run, the pull request of work on ClarkCant is followed. */
+const FOLLOW_EVERY_MS = 10 * 60_000;
+const FOLLOWED_FOR_MS = 14 * 86_400_000;
+
 export interface TaskDispatcher {
   /** Evaluate a local scheduled project before consuming its pending run. */
   scheduledProjectWait?: (task: TaskRecord, resume?: () => void) => ScheduledWait | "checking" | undefined;
@@ -481,6 +494,10 @@ export interface TaskDispatcher {
    * Returns the number of running tasks reached, counting each task once.
    */
   stopAll(): number;
+  /** Push the reviewed commit the owner approved on its card, and open the draft pull request. */
+  publishApproved(payload: PublishPayload): Promise<MessageBlock[]>;
+  /** The owner said no: written down, and the work stays where it is. */
+  refusePublication(payload: PublishPayload): MessageBlock[];
   /**
    * Stop one task's worker, or take it out of the queue. Answers whether there was one to stop. A task admitted whose
    * worker has not started yet is marked, so the worker is stopped the moment it exists rather than left to run.
@@ -528,6 +545,8 @@ export interface TaskDispatcher {
    * `undefined` when nothing states it, including when the answer could not be read: unknown never refuses anything.
    */
   workersCallTools(): Promise<boolean | undefined>;
+  /** Ask GitHub about recent work on ClarkCant and record what is new. Runs on a timer; callable for tests. */
+  followPullRequests(): Promise<void>;
   /** Refuse every dispatch from now on. Called once, when the node starts to close. */
   close(): void;
   /** SIGKILL every worker's group now, without the grace: for a node that exits before the grace runs out. */
@@ -587,6 +606,8 @@ const DEFAULT_LEASE_TTL_MS = 15 * 60_000;
 /** Longer than any one worker's budget, so a task gives up its turn only behind several others or a run that hangs. */
 const DEFAULT_CAPABILITY_WAIT_MS = 60 * 60_000;
 const DEFAULT_APPROVAL_TTL_MS = 10 * 60_000;
+/** A publication waits longer: the run that made it is over, and nothing is held up meanwhile. */
+const PUBLISH_APPROVAL_TTL_MS = 24 * 60 * 60_000;
 
 /** Told to a worker that starts again after the person answered, which knows nothing of the run that asked. */
 const AFTER_ISOLATION_ANSWER =
@@ -1063,7 +1084,8 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         const category = grantCategory(deps.conductor.db, queued.taskId, digest);
         return category && { category };
       },
-      settle: (queued, outcome, message, ran, reason) => { settle(queued, outcome, message, ran, undefined, reason); },
+      settle: (queued, outcome, message, ran, reason, blocks) => { settle(queued, outcome, message, ran, undefined, reason, undefined, blocks); },
+      publish: publishAgentImprovement,
       hold: (runId, entry) => void liveChildren.set(runId, entry),
       release: (runId) => void liveChildren.delete(runId),
       stopping: (taskId) => stopping.has(taskId),
@@ -1238,6 +1260,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       await refuse(job, invalidCapture);
       return;
     }
+    const routineRefs = task.origin?.kind === "persistent" ? task.origin.capabilityRefs : undefined;
     const galleryHost = deps.readmeImages;
     const invalidDraft = { code: "worker-failed", check: "draft", detail: README_DRAFT_FAILURES.source } as const;
     const draftRefusal = (): DispatchRefusal => stopped.aborted ? { code: "stopped-before-start" } : invalidDraft;
@@ -1286,7 +1309,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
        * answer in words. Refused here, before the policy is asked or a worker exists. Unknown is let through: the worker
        * then reports plainly if the model answered without using the browser.
        */
-      if (browsing && launch.toolCalls === false) {
+      if ((browsing || routineRefs !== undefined) && launch.toolCalls === false) {
         freeLease();
         await refuse(job, { code: "model-no-tools", model: `${launch.model.provider}/${launch.model.id}` });
         return;
@@ -1662,6 +1685,22 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     // never unbounded.
     const maxWallClockMs = task.budget?.maxWallClockMs ?? launch?.maxWallClockMs;
     let wallClockExceeded = false;
+    const capabilityHost = routineRefs === undefined ? undefined : deps.capabilities?.();
+    const routineBriefs = capabilityHost === undefined || routineRefs === undefined
+      ? undefined
+      : routineCapabilityBriefs(capabilityHost, routineRefs);
+    const useCapability = capabilityHost === undefined || routineRefs === undefined
+      ? undefined
+      : createRoutineCapabilityBroker({
+          capabilities: capabilityHost,
+          ledger: { db: deps.conductor.db, nodeId: deps.conductor.nodeId, now: at, newId: deps.conductor.newId },
+          taskId: job.taskId,
+          runId,
+          conversationId: task.conversationId,
+          allowed: routineRefs,
+          intent,
+          stopRequested: () => stopped.aborted || wallClockExceeded || stopping.has(job.taskId),
+        });
     const wallClockTimer =
       maxWallClockMs === undefined
         ? undefined
@@ -1766,6 +1805,10 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         await refuse(job, edit ? wallClockExceeded ? wallClockRefusal() : editRefusal() : changedSchedule);
         return;
       }
+      if (routineRefs !== undefined && routineBriefs?.ok !== true) {
+        await refuse(job, { code: "worker-failed", detail: routineBriefs?.detail ?? "this node cannot call capabilities from a routine" });
+        return;
+      }
       const startedAt = at();
       const result = await runWorker({
         nodeId: job.executionNodeId,
@@ -1780,8 +1823,9 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
           ...(plan.scoped ? { writableRoots: browsing ? [] : write } : {}),
           ...(edit ? { writableFile: edit.path } : {}),
           // Neither an explicit file edit nor a timer grants a command channel.
-          allowedCapabilityRefs: scheduled || edit
-            ? [CONTROLLED_CODE_TASK.ref, READ_FILE_QUESTION.ref] : [...workerCapabilitiesFor(job.capabilityRef)],
+          allowedCapabilityRefs: routineRefs ?? (scheduled || edit
+            ? [CONTROLLED_CODE_TASK.ref, READ_FILE_QUESTION.ref] : [...workerCapabilitiesFor(job.capabilityRef)]),
+          ...(routineBriefs?.ok === true ? { hostCapabilities: routineBriefs.capabilities } : {}),
           ...(launch === undefined ? {} : { model: launch.model, allowedDataClasses: [...allowedFor(launch)] }),
           ...(maxTokens === undefined ? {} : { maxTokens }),
           ...(context === undefined ? {} : { contextItems: context.items }),
@@ -1817,6 +1861,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
                 return browser(request);
               },
             }),
+        ...(useCapability === undefined ? {} : { onCapability: useCapability }),
         ...(context === undefined ? {} : { onContext: async (raw: unknown) => context.answer(raw) }),
         onChild: (child) => {
           const handle = edit && pin && launch && child.connected ? bindWorkerEdit(
@@ -1858,6 +1903,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       // reported before then is reported without knowing whether one of its effects landed. A browser action the same.
       await broker?.idle();
       await browser?.idle();
+      await useCapability?.idle();
       // Once the worker and all its effects have ended, a slow host observation cannot exhaust its budget.
       if (wallClockTimer !== undefined) clearTimeout(wallClockTimer);
       liveChildren.delete(runId);
@@ -1960,6 +2006,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       // ends the worker and its commands together, and the worker usually goes first; the report waits for the commands.
       await broker?.idle();
       await browser?.idle();
+      await useCapability?.idle();
       if (waitsForPermission()) {
         journal((j) => j.taskEnded(job.taskId, "stopped"));
         return;
@@ -2122,7 +2169,15 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
   function planRoots(task: NonNullable<ReturnType<typeof getTask>>): RootPlan {
     const resources = task.resources ?? [];
     let plan: Extract<RootPlan, { ok: true }>;
-    if (resources.length === 0) {
+    const capabilityOnly = task.origin?.kind === "persistent" && task.origin.capabilityRefs !== undefined;
+    if (resources.length === 0 && capabilityOnly && task.origin?.kind === "persistent") {
+      // No folder at all: the run reaches only its capabilities, and only those the request was given.
+      const envelope = getPersistentIntent(deps.conductor.db, task.origin.intentId)?.envelope;
+      const given = new Set<string>(envelope?.capabilities ?? []);
+      const beyond = task.origin.capabilityRefs?.find((ref) => !given.has(ref));
+      if (beyond !== undefined) return { ok: false, refusal: { code: "worker-failed", detail: `the routine was not given ${beyond}` } };
+      plan = { ok: true, read: [], write: [], repositories: [], scoped: true };
+    } else if (resources.length === 0) {
       if (task.origin !== undefined && task.origin.kind !== "interactive") {
         return {
           ok: false,
@@ -2215,16 +2270,196 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     });
   }
 
+  /** The environment `gh` and `git` get for work on ClarkCant: the person's token when they gave `gh` one. */
+  function githubEnvironment(): Record<string, string> {
+    // Through the broker that records the use; else `gh`'s own sign-in.
+    const token = deps.commandDeps?.()?.broker?.environmentFor({ name: GITHUB_TOKEN_SECRET_NAME, consumer: "command:gh" }, "GH_TOKEN");
+    return commandEnvironment(token?.ok === true ? token.env : {});
+  }
+
+  function ownersLocale(): "vi" | "en" {
+    const principalId = deps.ownerPrincipalId?.();
+    return principalId === undefined || preferredAppIntentLocale({ db: deps.conductor.db, now: at }, principalId) !== "en" ? "vi" : "en";
+  }
+
+  /** Tasks whose publication is under way in this process, so that the follower does not call them interrupted. */
+  const publishing = new Set<string>();
+  const publishLine = (content: string): MessageBlock => ({ type: "text", format: "plain", content, streaming: false });
+  const publicationStopped = (): boolean => emergencyStopActive(coordination()).active;
+
+  /** Every way a publication ends is written down: one with nothing written was interrupted. */
+  function recordPublication(principalId: string, taskId: string, what: string, outcome: "done" | "refused"): void {
+    appendAuditEvent(deps.conductor.db, {
+      auditId: deps.conductor.newId("audit"), principalId, nodeId: deps.conductor.nodeId, kind: "command",
+      summary: `task ${taskId}: publication ${what}`, outcome, ref: taskId, at: at(),
+    });
+  }
+
+  function publicationOf(task: TaskRecord, path: string, head: string) {
+    const improvement = task.origin?.kind === "interactive" ? task.origin.coreImprovement : undefined;
+    if (improvement === undefined) return undefined;
+    return {
+      path, head, since: Date.parse(task.createdAt), branch: managedBranchFor(task.taskId), repository: improvement.repository,
+      hypothesisId: improvement.hypothesisId, env: githubEnvironment(), stopped: publicationStopped,
+      ...(deps.runGit === undefined ? {} : { git: deps.runGit }),
+    };
+  }
+
+  const publicationAllowed = (task: TaskRecord, principalId: string) => decideExecution({
+    policy: readExecutionPolicy(coordination(), principalId),
+    action: { kind: "effect", category: "external-write", operationDigest: `sha256:task-effect:${task.taskId}:publish` },
+    intent: executionIntentOf(task.origin),
+  });
+
+  function heldPublication(principalId: string, taskId: string, reason: Parameters<typeof heldText>[0]): MessageBlock[] {
+    recordPublication(principalId, taskId, `held (${reason})`, "refused");
+    return [publishLine(heldText(reason, managedBranchFor(taskId), ownersLocale()))];
+  }
+
+  async function send(principalId: string, task: TaskRecord, path: string, head: string, commit: string, agent: string, said: string): Promise<MessageBlock[]> {
+    const input = publicationOf(task, path, head);
+    if (input === undefined) return [];
+    const done = await sendImprovement({ ...input, evidence: evidenceOf(task.goal), agent, said, gh: deps.runGh ?? runGh }, commit);
+    if (done.kind === "held") return heldPublication(principalId, task.taskId, done.reason);
+    recordPublication(principalId, task.taskId, `pushed ${input.branch} and opened a draft pull request`, "done");
+    return checkedPullRequest(task.taskId, { hypothesisId: input.hypothesisId, repository: input.repository });
+  }
+
+  /**
+   * Publish what a coding agent did on ClarkCant. The person's command asked for the draft pull request; the policy and
+   * the emergency stop are asked again here, at the moment something is to leave the node. Where the policy asks, the
+   * person gets a card bound to the reviewed commit, and only their yes on it pushes.
+   */
+  async function publishAgentImprovement(task: TaskRecord, tree: ManagedWorktree, head: string, agent: string, said: string): Promise<MessageBlock[]> {
+    const principalId = deps.ownerPrincipalId?.();
+    const input = publicationOf(task, tree.path, head);
+    if (input === undefined || principalId === undefined) return [];
+    publishing.add(task.taskId);
+    try {
+      const decision = publicationAllowed(task, principalId);
+      if (decision.kind === "deny" || publicationStopped()) return heldPublication(principalId, task.taskId, "policy");
+      const review = await reviewImprovement(input);
+      if (review.kind === "held") return heldPublication(principalId, task.taskId, review.reason);
+      if (decision.kind === "execute") return await send(principalId, task, tree.path, head, review.commit, agent, said);
+      const payload = publishPayload({
+        taskId: task.taskId, head, commit: review.commit, path: tree.path, branch: input.branch, repository: input.repository, agent, said,
+      });
+      const vi = ownersLocale() === "vi";
+      const description = fitHead(publicationDescription(ownersLocale(), {
+        commit: review.commit, branch: input.branch, repository: input.repository, files: review.files,
+      }), 2_000);
+      const approval = requestApproval(coordination(), {
+        operationDigest: publishDigest(payload), operationDescription: description, effectCategory: "external-write", ttlMs: PUBLISH_APPROVAL_TTL_MS,
+      });
+      recordPublication(principalId, task.taskId, "waits for the owner", "refused");
+      return [
+        publishLine(vi
+          ? "Chưa đẩy gì: chế độ thực thi hiện tại cần bạn duyệt trước. Duyệt thẻ dưới đây để đẩy và mở pull request nháp."
+          : "Nothing was pushed yet: the current execution mode needs your approval first. Approve the card below to push and open the draft pull request."),
+        {
+          type: "approval-card", owner: "host", approvalId: approval.approvalId, operationDescription: description,
+          operationDigest: approval.operationDigest, payload, effectCategory: "external-write", expiresAt: approval.expiresAt,
+          decider: "user", decision: "pending",
+        },
+      ];
+    } finally {
+      publishing.delete(task.taskId);
+    }
+  }
+
+  /** The owner said yes on the card. Everything is checked again, and only the commit they were shown is pushed. */
+  async function publishApproved(payload: PublishPayload): Promise<MessageBlock[]> {
+    const principalId = deps.ownerPrincipalId?.();
+    const task = getTask(deps.conductor.db, payload.taskId);
+    if (principalId === undefined || task === undefined) return [];
+    const input = publicationOf(task, payload.path, payload.head);
+    if (input === undefined) return [];
+    publishing.add(task.taskId);
+    try {
+      if (publicationAllowed(task, principalId).kind === "deny" || publicationStopped()) return heldPublication(principalId, task.taskId, "policy");
+      // Open again until it ends: a restart from here on is reported.
+      recordPublication(principalId, task.taskId, "approved", "done");
+      const review = await reviewImprovement({ ...input, approved: payload.commit });
+      if (review.kind === "held") return heldPublication(principalId, task.taskId, review.reason);
+      return await send(principalId, task, payload.path, payload.head, review.commit, payload.agent, payload.said);
+    } finally {
+      publishing.delete(task.taskId);
+    }
+  }
+
+  function refusePublication(payload: PublishPayload): MessageBlock[] {
+    const principalId = deps.ownerPrincipalId?.();
+    return principalId === undefined ? [] : heldPublication(principalId, payload.taskId, "refused");
+  }
+
+  /** A node that stopped between a run finishing and its publication says so, once. Nothing is retried on its own. */
+  function reportInterruptedPublications(principalId: string, since: string): void {
+    const left = allRows<{ task_id: string }>(
+      deps.conductor.db,
+      `SELECT task_id FROM tasks WHERE state = 'succeeded' AND updated_at >= ?
+          AND json_extract(origin, '$.coreImprovement') IS NOT NULL AND json_extract(origin, '$.codingAgent') IS NOT NULL
+          AND COALESCE((SELECT summary FROM audit_log WHERE ref = tasks.task_id AND summary LIKE 'task %: publication %'
+                         ORDER BY rowid DESC LIMIT 1), 'publication approved') LIKE '%publication approved'`,
+      since,
+    );
+    for (const { task_id: taskId } of left) {
+      if (publishing.has(taskId)) continue;
+      const vi = ownersLocale() === "vi";
+      recordNotification(deps.conductor.db, {
+        notificationId: deps.conductor.newId("notice"), principalId, sourceKind: "system", category: "alert", severity: "warning",
+        title: vi ? "Chưa mở pull request cải tiến ClarkCant" : "The ClarkCant improvement pull request was not opened",
+        body: heldText("interrupted", managedBranchFor(taskId), ownersLocale()),
+        dedupKey: `core-pr:${taskId}:unpublished`, at: at(),
+      });
+      recordPublication(principalId, taskId, "interrupted", "refused");
+    }
+  }
+
+  /**
+   * Follow the pull requests of recent work on ClarkCant: tell the owner in the inbox when checks finish, someone
+   * reviews, or it is merged or closed. Each piece of news is recorded once, also across restarts. Nothing is answered,
+   * changed or merged.
+   */
+  async function followPullRequests(): Promise<void> {
+    const principalId = deps.ownerPrincipalId?.();
+    if (principalId === undefined || !deps.conductor.db.isOpen) return;
+    const since = new Date(Date.now() - FOLLOWED_FOR_MS).toISOString();
+    reportInterruptedPublications(principalId, since);
+    const recent = allRows<{ task_id: string; repository: string; hypothesis_id: string }>(
+      deps.conductor.db,
+      `SELECT task_id, json_extract(origin, '$.coreImprovement.repository') AS repository,
+              json_extract(origin, '$.coreImprovement.hypothesisId') AS hypothesis_id
+         FROM tasks WHERE repository IS NOT NULL AND state = 'succeeded' AND updated_at >= ?`,
+      since,
+    );
+    for (const row of recent) {
+      const check = await checkPullRequest({
+        repository: row.repository, branch: managedBranchFor(row.task_id), hypothesisId: row.hypothesis_id,
+        env: githubEnvironment(), ...(deps.runGh === undefined ? {} : { run: deps.runGh }),
+      });
+      const news = pullRequestNews(check, ownersLocale());
+      if (news === undefined || closing || !deps.conductor.db.isOpen) continue;
+      recordNotification(deps.conductor.db, {
+        notificationId: deps.conductor.newId("notice"), principalId, sourceKind: "system",
+        category: news.failed ? "alert" : "result", severity: news.failed ? "warning" : "info",
+        title: news.title, body: news.body, dedupKey: `core-pr:${row.task_id}:${news.signature}`, at: at(),
+      });
+    }
+  }
+  const follower = setInterval(() => void followPullRequests().catch(() => undefined), FOLLOW_EVERY_MS);
+  follower.unref();
+  // Once soon after start, so that what a restart interrupted is not ten minutes of silence.
+  const firstFollow = setTimeout(() => void followPullRequests().catch(() => undefined), 5_000);
+  firstFollow.unref();
+
   /** What GitHub says about the pull request a core-improvement run was to open, as a line under its report. */
   async function checkedPullRequest(taskId: string, improvement: { hypothesisId: string; repository: string }): Promise<MessageBlock[]> {
     const branch = managedBranchFor(taskId);
-    // The person's GitHub token when they gave `gh` one, through the broker that records the use; else `gh`'s own sign-in.
-    const token = deps.commandDeps?.()?.broker?.environmentFor({ name: GITHUB_TOKEN_SECRET_NAME, consumer: "command:gh" }, "GH_TOKEN");
     const check = await checkPullRequest({
       repository: improvement.repository,
       branch,
       hypothesisId: improvement.hypothesisId,
-      env: commandEnvironment(token?.ok === true ? token.env : {}),
+      env: githubEnvironment(),
       ...(deps.runGh === undefined ? {} : { run: deps.runGh }),
     });
     const principalId = deps.ownerPrincipalId?.();
@@ -2233,6 +2468,8 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
   }
 
   return {
+    publishApproved,
+    refusePublication,
     ...(deps.scheduledProjects ? {
       scheduledProjectWait: localWait,
     } : {}),
@@ -2361,8 +2598,11 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       if (deps.workerModel?.available() !== true || deps.workerModel.toolCalls === undefined) return undefined;
       return await deps.workerModel.toolCalls().catch(() => undefined);
     },
+    followPullRequests,
     close() {
       closing = true;
+      clearInterval(follower);
+      clearTimeout(firstFollow);
       clearTimeout(wake);
     },
     killAllNow() {

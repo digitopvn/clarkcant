@@ -4,6 +4,7 @@ import type { RegisteredPreference } from "@clarkcant/contracts";
 
 import type { GatewayClient } from "../../api.ts";
 import type { MessageKey } from "../../i18n/messages.ts";
+import { refusalReason } from "../../node-view-refusal.ts";
 
 /**
  * The registered preferences, read and written through the gateway.
@@ -144,7 +145,7 @@ export function usePreferences(client: GatewayClient, open: boolean): Preference
         if (cancelled) return;
         // Reported rather than left empty: a node that cannot answer and a node that declares no
         // preferences look identical otherwise, and only one of them is worth acting on.
-        setProblem(cause instanceof Error ? cause.message : String(cause));
+        setProblem(refusalReason(cause));
       });
     return () => {
       cancelled = true;

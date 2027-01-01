@@ -520,7 +520,7 @@ Do not assume the viewport height.
 
 Do not force the parent page to scroll horizontally. Horizontal scrolling may only be used inside a data region where reflow would destroy meaning, for example a table/diff.
 
-A widget resize sends a **request** through the host; it does not resize the Electron window itself.
+A widget resize sends a **request** through the host; a widget never resizes a window itself. In the conversation the host sizes the frame. In a detached widget window on the desktop the host also fits that window's height to what it shows, between 320 px and the display's work area; once the person has sized the window, it stays as they left it. A window manager that places the window itself (a tiling layout) may keep its size, and the widget then scrolls.
 
 ---
 

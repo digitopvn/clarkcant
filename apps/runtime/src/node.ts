@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { type Instant, nowInstant, nodeIdSchema, principalIdSchema } from "@clarkcant/contracts";
 import type { ConductorDeps, ModelTurnInput, ModelTurnReply } from "@clarkcant/core";
-import { backUpBeforeUpdate, type Database, type DataFolderBackup, type FinishedRestore, finishInterruptedRestore, forgetUnfinishedUpdate, holdDataFolderStart, migrate, type Migration, openDatabase } from "@clarkcant/storage";
+import { backUpBeforeUpdate, type Database, type DataFolderBackup, type FinishedRestore, finishInterruptedRestore, forgetUnfinishedUpdate, holdDataFolderStart, migrate, type Migration, openDatabase, listPeers } from "@clarkcant/storage";
 
 import type { PiAdapter } from "@clarkcant/pi-adapter";
 
@@ -41,10 +41,15 @@ export interface NodeIdentity {
    *
    * Published so that pairing is a comparison of keys rather than of names: a peer shows a person
    * this fingerprint, and the invite carries it, so a DNS name or a label is never the thing being
-   * trusted. The key is generated locally and never leaves the node in private form — `identity.json`
-   * is the only file that holds it and it is owner-readable only.
+   * trusted. The key is generated locally, and its private half is never sent to a peer or answered by the
+   * API. It is kept in `identity.json`, owner-readable only, and so is in every backup of the data directory.
    */
   publicKey: string;
+  /**
+   * The private half, in PKCS#8 PEM, which this node signs with. Absent on an identity made before it was kept: that node
+   * gets a new key pair at a start where it is paired with nobody, because a paired machine holds the old public half.
+   */
+  privateKey?: string;
   /** sha256 of the public key, grouped so a person can read it aloud. */
   fingerprint: string;
 }
@@ -60,11 +65,11 @@ export function fingerprintOf(publicKey: string): string {
   return (digest.match(/.{4}/g) ?? []).slice(0, 8).join(":");
 }
 
-/** Generate the device key pair and keep only the public half. */
-function createNodeKey(): { publicKey: string; fingerprint: string } {
-  const { publicKey } = generateKeyPairSync("ed25519");
+/** Generate the device key pair. */
+function createNodeKey(): { publicKey: string; privateKey: string; fingerprint: string } {
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   const exported = publicKey.export({ type: "spki", format: "pem" }).toString();
-  return { publicKey: exported, fingerprint: fingerprintOf(exported) };
+  return { publicKey: exported, privateKey: privateKey.export({ type: "pkcs8", format: "pem" }).toString(), fingerprint: fingerprintOf(exported) };
 }
 
 export interface RuntimeOptions {
@@ -157,7 +162,8 @@ export interface Runtime {
   close(): void;
 }
 
-function readOrCreateIdentity(dataDir: string, label: string): NodeIdentity {
+/** `unpaired` says whether no machine holds this node's public key, which is when a key that cannot sign may be replaced. */
+function readOrCreateIdentity(dataDir: string, label: string, unpaired: () => boolean = () => false): NodeIdentity {
   const path = join(dataDir, "identity.json");
   if (existsSync(path)) {
     const raw = readFileSync(path, "utf8");
@@ -175,7 +181,7 @@ function readOrCreateIdentity(dataDir: string, label: string): NodeIdentity {
     // A node that existed before device keys did has an identity without one. The key is added in
     // place rather than by minting a new identity: the node id and the local token are what every
     // grant, preference and pairing is recorded against, so replacing them would orphan all of it.
-    if (typeof stored.publicKey !== "string" || typeof stored.fingerprint !== "string") {
+    if (typeof stored.publicKey !== "string" || typeof stored.fingerprint !== "string" || (stored.privateKey === undefined && unpaired())) {
       const identity: NodeIdentity = { ...stored, ...createNodeKey() };
       writeIdentity(path, identity);
       return identity;
@@ -245,7 +251,7 @@ function openData(options: RuntimeOptions): { db: Database; identity: NodeIdenti
   let identity: NodeIdentity;
   try {
     migrate(db, options.migrations);
-    identity = readOrCreateIdentity(options.dataDir, options.label);
+    identity = readOrCreateIdentity(options.dataDir, options.label, () => listPeers(db).every((peer) => peer.revokedAt !== null));
     forgetUnfinishedUpdate(options.dataDir, options.migrations);
   } catch (cause) {
     db.close();

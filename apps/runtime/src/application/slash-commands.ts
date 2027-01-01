@@ -19,15 +19,17 @@ import {
   type IntentRun,
   terminalSessionCardSchema,
   isTerminal,
+  messageRecordSchema,
 } from "@clarkcant/contracts";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { listAutomations, listPermissionGrants, readExecutionPolicy, readThinkingLevel, writeRegisteredPreference } from "@clarkcant/core";
-import { appendAuditEvent, getConversation, getTask, listConversations, listProjects } from "@clarkcant/storage";
+import { appendAuditEvent, appendMessage, getConversation, getTask, listConversations, listProjects, nextMessageSequence } from "@clarkcant/storage";
 
 import { type PageNow, preferredAppIntentLocale } from "../app-intents.ts";
 import { conversationLabel } from "../composer-suggestions.ts";
-import { startCoreImprovement, type CoreImprovementRefusal } from "../core-improvement.ts";
+import { handImprovementToAgent, startCoreImprovement, type CoreImprovementRefusal } from "../core-improvement.ts";
+import { readImprovements, dismissImprovement, IMPROVEMENT_WINDOW_DAYS, restoreImprovements } from "../improvements.ts";
 import { startBackgroundWork, typedAppIntent } from "../routes/conversations.ts";
 import { type NodeServices } from "../services.ts";
 import { type WorkView, nodeWork } from "../work-supervisor.ts";
@@ -264,9 +266,15 @@ export async function answerSlashCommand(
     case "projects":
       return projectsAnswer(services, say, card);
     case "improvements":
-      return argument === "" ? improvementsAnswer(say, card) : workOnImprovement(services, principal, input, say, locale);
-    case "skills":
-      return skillsAnswer(services, say, card);
+      return argument === ""
+        ? improvementsAnswer(say, card)
+        : (skillFindingAnswer(services, input, say, card, locale) ??
+          (await agentHandoffAnswer(services, principal, input, say, locale)) ??
+          changeImprovements(services, principal, input, say, locale));
+    case "skills": {
+      const edit = /^edit\s+(\S+)(?:\s+(\S+))?$/iu.exec(input.typed.argument);
+      return edit === null ? skillsAnswer(services, say, card) : skillEditorAnswer(edit[1] ?? "", edit[2], say, card);
+    }
   }
 }
 
@@ -776,6 +784,39 @@ function improvementsAnswer(say: Say, card: CardOf): SlashCommandAnswer {
 }
 
 /**
+ * `/improvements dismiss <id>` and `/improvements restore`: the person stops being shown a finding, or sees the dismissed
+ * ones again. Like `work`, only their own message does it. Anything else is handled as `work`.
+ */
+function changeImprovements(
+  services: SlashServices,
+  principal: Principal,
+  input: { conversationId: string; typed: TypedSlashCommand; at: () => Instant; origin?: TurnOrigin },
+  say: Say,
+  locale: Locale,
+): SlashCommandAnswer {
+  const asked = /^(?:(dismiss)\s+(\S.*)|(restore))$/iu.exec(input.typed.argument);
+  if (asked === null) return workOnImprovement(services, principal, input, say, locale);
+  if (input.origin !== "person" || principal.principalId !== services.runtime.identity.ownerPrincipalId) {
+    return { text: say("Chỉ chủ máy mới đổi được danh sách này, bằng tin nhắn của chính họ. Chưa đổi gì.", "Only the owner can change this list, with their own message. Nothing was changed.") };
+  }
+  const at = input.at();
+  if (asked[3] !== undefined) {
+    const count = restoreImprovements(services, at);
+    return { text: count === 0
+      ? say("Không có mục nào đang bị bỏ qua.", "Nothing is dismissed.")
+      : say(`Đã cho hiện lại ${count} mục đã bỏ qua.`, `Showing ${count} dismissed item${count === 1 ? "" : "s"} again.`) };
+  }
+  const dismissed = dismissImprovement(services, { hypothesisId: asked[2] ?? "", at, locale });
+  if (!dismissed.ok) {
+    return { text: say("Danh sách hiện không có mục đó. Gõ /improvements để xem lại.", "The list has no such item now. Type /improvements to see it.") };
+  }
+  return { text: say(
+    `Đã bỏ qua: ${dismissed.finding}\nMục này ẩn trong ${IMPROVEMENT_WINDOW_DAYS} ngày. Gõ /improvements restore để hiện lại.`,
+    `Dismissed: ${dismissed.finding}\nIt stays hidden for ${IMPROVEMENT_WINDOW_DAYS} days. Type /improvements restore to show it again.`,
+  ) };
+}
+
+/**
  * `/improvements work <id>`: the person asks for one finding to be worked on in ClarkCant's own repository.
  * Only their own message starts it: an agent or another program can read the list and cannot act on it.
  */
@@ -806,14 +847,122 @@ function workOnImprovement(
       ),
     };
   }
+  return { text: improvementRefusalText(result, say) };
+}
+
+/** Why work on a finding could not start. */
+function improvementRefusalText(result: { code: CoreImprovementRefusal; taskId?: string; paths?: string[] }, say: Say): string {
   const why: Record<CoreImprovementRefusal, string> = {
     "unknown-hypothesis": say("Danh sách hiện không có mục đó. Gõ /improvements để xem lại.", "The list has no such item now. Type /improvements to see it."),
     "no-checkout": say(`Chưa thấy bản clone nào của ${FEEDBACK_REPOSITORY} trong thư mục được phép.`, `No clone of ${FEEDBACK_REPOSITORY} was found in the approved folders.`),
     "several-checkouts": say(`Có nhiều bản clone của ${FEEDBACK_REPOSITORY}: ${result.paths?.join(", ") ?? ""}. Chỉ giữ một bản trong thư mục được phép.`, `There are several clones of ${FEEDBACK_REPOSITORY}: ${result.paths?.join(", ") ?? ""}. Keep one in the approved folders.`),
     "already-working": say(`Mục này đang được làm (${result.taskId ?? ""}).`, `This one is already being worked on (${result.taskId ?? ""}).`),
     unavailable: say("Máy này hiện không nhận được việc viết mã.", "This node cannot take code work right now."),
+    "no-public-base": say(
+      "Không tải được nhánh mặc định của origin, nên chưa bắt đầu gì.",
+      "origin's default branch could not be fetched, so nothing was started.",
+    ),
   };
-  return { text: why[result.code] };
+  return why[result.code];
+}
+
+/**
+ * `/skills edit <name>`: the editor for a new version. The card changes nothing by itself: every step in it is a press on
+ * the person-only `POST /skill-revisions`.
+ */
+function skillEditorAnswer(skillName: string, hypothesisId: string | undefined, say: Say, card: CardOf): SlashCommandAnswer {
+  return {
+    text: say(`Viết phiên bản mới cho kỹ năng ${skillName}.`, `Write a new version of the ${skillName} skill.`),
+    card: card("skills", {
+      title: clip(say(`Phiên bản mới: ${skillName}`, `New version: ${skillName}`), 300),
+      detail: say("Bản đang dùng không đổi cho đến khi bạn thử và áp dụng bản mới.", "The version in use stays until you try and use the new one."),
+      rows: [],
+      picker: { kind: "skill-editor", skillName: clip(skillName, 200), ...(hypothesisId === undefined ? {} : { hypothesisId: clip(hypothesisId, 400) }) },
+      empty: say("Trình soạn mở trong ứng dụng. Trên dòng lệnh, dùng `clarkcant skills propose`.", "The editor opens in the app. From the command line, use `clarkcant skills propose`."),
+    }),
+  };
+}
+
+/**
+ * `/improvements work <id> with <agent>`: the owner hands one finding to a coding agent installed here. Their command is
+ * written down as their message first, since the agent's task is bound to words of theirs.
+ */
+async function agentHandoffAnswer(
+  services: SlashServices,
+  principal: Principal,
+  input: { conversationId: string; typed: TypedSlashCommand; at: () => Instant; origin?: TurnOrigin },
+  say: Say,
+  locale: Locale,
+): Promise<SlashCommandAnswer | undefined> {
+  const asked = /^work\s+(\S.*)\s+with\s+(\S.*)$/iu.exec(input.typed.argument);
+  if (asked === null) return undefined;
+  const [, ref = "", named = ""] = asked;
+  if (input.origin !== "person" || principal.principalId !== services.runtime.identity.ownerPrincipalId) {
+    return { text: say("Chỉ chủ máy mới giao được việc này, bằng tin nhắn của chính họ. Chưa bắt đầu gì.", "Only the owner can start this, with their own message. Nothing was started.") };
+  }
+  const host = services.codingAgents;
+  const wanted = named.trim().toLowerCase();
+  const agent = host?.agents.find(({ adapter }) =>
+    [adapter.runtimeId, adapter.displayName, ...adapter.spokenNames].some((name) => name.toLowerCase() === wanted));
+  if (host === undefined || agent === undefined) {
+    const known = host?.agents.map(({ adapter }) => adapter.displayName).join(", ") ?? "";
+    return { text: say(
+      `Không có công cụ viết mã tên “${named}” trên máy này.${known === "" ? "" : ` Đang biết: ${known}.`} Chưa bắt đầu gì.`,
+      `There is no coding agent called “${named}” on this machine.${known === "" ? "" : ` Known: ${known}.`} Nothing was started.`,
+    ) };
+  }
+  const own = recordOwnerCommand(services, input);
+  const result = await handImprovementToAgent(services, {
+    host, agent, conversationId: input.conversationId, messageId: own, ref, at: input.at(), locale,
+  });
+  if (!result.ok) {
+    return { text: result.code === "agent-refused" ? result.why : improvementRefusalText(result, say) };
+  }
+  appendAuditEvent(services.runtime.db, {
+    auditId: services.conductor.newId("audit"), principalId: principal.principalId, nodeId: services.runtime.identity.nodeId,
+    kind: "interaction", summary: `handed core improvement work to ${agent.adapter.displayName} from /improvements`, outcome: "done", ref: result.taskId, at: input.at(),
+  });
+  const handed = say(
+    `Đã giao cho ${agent.adapter.displayName}: ${result.finding}\nNó làm trên bản sao riêng của ${result.path}, nhánh ${result.branch}, bắt đầu từ nhánh mặc định của origin, nên commit chưa đẩy lên đó không nằm trong công việc. Khi nó xong, máy này đẩy nhánh đó và mở pull request nháp; nếu chế độ thực thi yêu cầu hỏi trước, bạn sẽ nhận thẻ duyệt lúc đó, còn nếu chính sách cấm thì không đẩy gì. Không có gì được merge hay phát hành.`,
+    `Handed to ${agent.adapter.displayName}: ${result.finding}\nIt works on its own copy of ${result.path}, on branch ${result.branch}, starting from origin's default branch, so commits not pushed there are not part of it. When it finishes, this node pushes that branch and opens a draft pull request; if your execution mode asks first, you get an approval card then, and if your policy forbids it, nothing is pushed. Nothing is merged or released.`,
+  );
+  return { text: result.notice === undefined ? handed : `${handed}\n\n${result.notice}` };
+}
+
+/** The owner's typed command, kept as a message of theirs. */
+function recordOwnerCommand(
+  services: SlashServices,
+  input: { conversationId: string; typed: TypedSlashCommand; at: () => Instant },
+): string {
+  const { db } = services.runtime;
+  const messageId = services.conductor.newId("msg");
+  appendMessage(db, messageRecordSchema.parse({
+    messageId,
+    conversationId: input.conversationId,
+    role: "user",
+    blocks: [{ type: "text", format: "markdown", content: `/${input.typed.command} ${input.typed.argument}`, streaming: false }],
+    authorNodeId: services.runtime.identity.nodeId,
+    authorPrincipalId: services.runtime.identity.ownerPrincipalId,
+    surface: "composer",
+    origin: "person",
+    createdAt: input.at(),
+    delivery: "accepted",
+  }), nextMessageSequence(db, input.conversationId));
+  return messageId;
+}
+
+/** `/improvements work <id>` on a finding about a skill: it is answered by writing a new version, not by code work. */
+function skillFindingAnswer(
+  services: SlashServices,
+  input: { typed: TypedSlashCommand; at: () => Instant },
+  say: Say,
+  card: CardOf,
+  locale: Locale,
+): SlashCommandAnswer | undefined {
+  const ref = /^work\s+(\S.*)$/iu.exec(input.typed.argument)?.[1];
+  if (ref === undefined) return undefined;
+  const finding = readImprovements(services, { at: input.at(), locale }).hypotheses.find((entry) => entry.hypothesisId === ref);
+  return finding?.subject.kind === "skill" ? skillEditorAnswer(finding.subject.id, ref, say, card) : undefined;
 }
 
 /** `/skills`: the skills kept under revisions, and what the person can do with each now. */
@@ -860,8 +1009,13 @@ async function skillsAnswer(services: SlashServices, say: Say, card: CardOf): Pr
         : trial !== undefined
           ? { text: say("dùng thử", "on trial"), tone: "active" }
           : { text: skill.activeReason === "rolled-back" ? say("đã quay lại", "went back") : say("đang dùng", "in use"), tone: "success" },
-      // A consent too long to show in full is given from the command line, where all of it is printed.
-      actions: `${reach}`.length > 400 ? actions.filter((entry) => entry.actionId !== "try" && entry.actionId !== "promote") : actions.slice(0, 4),
+      // A consent too long to show in full is given from the command line, where all of it is printed. A card row takes
+      // four buttons: when all four are about the version in use, writing a new one is typed (`/skills edit <name>`),
+      // rather than hiding "It went wrong", whose press is what tells the node the skill failed.
+      actions: [
+        ...(`${reach}`.length > 400 ? actions.filter((entry) => entry.actionId !== "try" && entry.actionId !== "promote") : actions).slice(0, 4),
+        ...(skill.setAside ? [] : [{ actionId: "edit", label: say("Viết bản mới", "New version"), action: { kind: "skill-edit" as const, skillName: skill.skillName } }]),
+      ].slice(0, 4),
     });
   }
   const empty = say(

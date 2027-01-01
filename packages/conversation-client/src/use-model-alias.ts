@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { GatewayError, type GatewayClient } from "./api.ts";
+import type { GatewayClient } from "./api.ts";
 import type { MessageKey } from "./i18n/messages.ts";
+import { refusalReason } from "./node-view-refusal.ts";
 
 /** How long after each failed read of the model pool it is asked again; after the last, the composer names no model. */
 export const MODEL_ALIAS_RETRY_MS: readonly number[] = [1_000, 2_000, 4_000, 8_000, 16_000];
@@ -98,12 +99,7 @@ export function useModelAlias(client: GatewayClient, t: (key: MessageKey) => str
         return note;
       } catch (cause) {
         // The node's own sentence, without its error code: this note is read by a person, and the agent is told it too.
-        const reason =
-          cause instanceof GatewayError && cause.reason !== ""
-            ? cause.reason
-            : cause instanceof Error
-              ? cause.message
-              : String(cause);
+        const reason = refusalReason(cause);
         setModelNote(reason);
         throw new Error(reason, { cause });
       }

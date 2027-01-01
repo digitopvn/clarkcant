@@ -2,6 +2,7 @@ import { type ReactElement, type RefObject, useEffect, useState } from "react";
 
 import { selectedText } from "./selection.ts";
 import { useT } from "./i18n/locale-context.tsx";
+import { refusalReason, languageOf } from "./node-view-refusal.ts";
 
 interface Placement {
   text: string;
@@ -141,7 +142,7 @@ export function SelectionToolbar({
             void onBackground(text)
               .then(() => setStatus(t("widgets.selection.backgroundSent")))
               .catch((cause: unknown) =>
-                setStatus(cause instanceof Error ? cause.message : t("widgets.selection.backgroundFailed")),
+                setStatus(cause instanceof Error ? refusalReason(cause, languageOf(t)) : t("widgets.selection.backgroundFailed")),
               );
             window.getSelection()?.removeAllRanges();
           }}

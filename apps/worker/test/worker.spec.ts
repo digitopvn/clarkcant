@@ -1230,7 +1230,7 @@ describe("a request the host never answers", () => {
   }
 
   it("ends as a refusal once its time runs out", async () => {
-    const requester = createHostRequester(port().port, { command: 20, browser: 20, context: 20 });
+    const requester = createHostRequester(port().port, { command: 20, browser: 20, context: 20, capability: 1_000 });
     await expect(requester?.("command", { command: "git status" })).resolves.toMatchObject({
       kind: "refused",
       text: expect.stringContaining("did not answer"),

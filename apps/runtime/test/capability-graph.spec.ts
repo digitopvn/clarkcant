@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
@@ -14,6 +14,7 @@ import {
   capabilityGraphResponseSchema,
   capabilityRefSchema,
   discoveryProviderIdSchema,
+  runtimeIdSchema,
 } from "@clarkcant/contracts";
 import { registerCapability } from "@clarkcant/core";
 import { FakePiAdapter } from "@clarkcant/pi-adapter";
@@ -21,6 +22,8 @@ import { CONTROLLED_CODE_TASK } from "@clarkcant/project-work";
 import { messagesSince, upsertProject } from "@clarkcant/storage";
 
 import { answerSpokenSentence } from "../src/bootstrap/voice-bootstrap.ts";
+import { createCodingAgentHost } from "../src/coding-agents/host.ts";
+import type { CodingAgentAdapter } from "../src/coding-agents/protocol.ts";
 import { createModelTurn } from "../src/model-turn.ts";
 import { DEFAULT_DISCOVERY_BUDGET, queryCapabilityGraph, redactHostPaths, searchCapabilityGraph } from "../src/capability-graph.ts";
 import { createFindCapabilitiesTool } from "../src/capability-graph-tool.ts";
@@ -91,6 +94,59 @@ describe("the resource and capability graph", () => {
     expect(card.rows.every((row) => row.actions.length === 0)).toBe(true);
     // In a Vietnamese session a row says what it is in Vietnamese, not in the graph's own English or internal names.
     expect(card.rows.map((row) => row.note).join("\n")).not.toMatch(/\bpi\b|dprov_|A capability|Built into/u);
+  }, 60_000);
+
+  it("lists the skills, extensions and MCP servers a coding agent reports, only for the traits it has", async () => {
+    const node = await nodes.start("graph-inventory");
+    // A stand-in agent whose program is this Node: its lists come from a real child process, as an agent's would.
+    const fixture = (id: string, traits: CodingAgentAdapter["traits"], script: string): CodingAgentAdapter => ({
+      runtimeId: runtimeIdSchema.parse(id),
+      displayName: id,
+      spokenNames: [id],
+      command: "node",
+      integration: "structured-cli",
+      traits,
+      settings: { folder: `.${id}`, beside: [], writes: /^$/u, decides: [], outOfSight: [] },
+      probe: async () => ({ state: "available", version: "1.0.0" }),
+      inventory: async (tools) => JSON.parse((await tools.run(["-e", script])).stdout) as Record<string, unknown[]>,
+      argv: () => [],
+      open: () => {
+        throw new Error("no session is started");
+      },
+    });
+    const said = JSON.stringify({
+      skills: [{ name: "release-notes", description: "Write release notes." }, { name: "" }],
+      extensions: [{ name: "browser-pack", path: "/home/someone/secret-folder" }],
+      mcpServers: [{ name: "tracker", env: { TOKEN: "sk-live-abcdefghijklmnop1234567890" } }],
+    });
+    const print = `process.stdout.write(${JSON.stringify(said)})`;
+    node.services.codingAgents = createCodingAgentHost(node.services, () => ({ PATH: dirname(process.execPath) }), [
+      fixture("rt_fixture_full", { "skill-inventory": "supported", "extension-inventory": "supported", "mcp-inventory": "supported" }, print),
+      fixture("rt_fixture_skills", { "skill-inventory": "supported", "mcp-inventory": "unsupported" }, print),
+      fixture("rt_fixture_broken", { "skill-inventory": "supported" }, "process.stdout.write('not a list')"),
+    ]);
+
+    const found = await graph(node, "?furthest=runtime&limit=100");
+    const listed = found.candidates.filter((candidate) => candidate.provenance.providerId === "dprov_runtimeinventory");
+    expect(listed.map((candidate) => `${candidate.location?.runtimeId ?? ""} ${candidate.form} ${candidate.title}`).sort()).toEqual([
+      "rt_fixture_full extension browser-pack",
+      "rt_fixture_full mcp-server tracker",
+      "rt_fixture_full skill release-notes",
+      "rt_fixture_skills skill release-notes",
+    ]);
+    expect(listed.every((candidate) => candidate.source === "runtime" && candidate.provenance.trust === "unverified")).toBe(true);
+    expect(JSON.stringify(found)).not.toMatch(/secret-folder|sk-live|TOKEN/u);
+    expect(found.providers.find((report) => report.providerId === "dprov_runtimeinventory")).toMatchObject({
+      state: "answered",
+      note: "1 coding agents could not list what they have",
+    });
+
+    const conversationId = await conversation(node, "inventory");
+    expect((await node.ask("POST", `/conversations/${conversationId}/messages`, { text: "/capabilities release" })).status).toBe(200);
+    const card = messagesSince(node.services.runtime.db, conversationId, 0, 10)
+      .at(-1)
+      ?.blocks.find((block) => block.type === "command-card") as CommandCard;
+    expect(card.rows.map((row) => row.note).join("\n")).toContain("rt_fixture_full");
   }, 60_000);
 
   it("reaches the same query from a spoken sentence, through the model's find_capabilities call", async () => {

@@ -1,3 +1,6 @@
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { createPackageSignalPolling, pinnedFetch } from "../src/package-signal-polling.ts";
 import { createHmac } from "node:crypto";
 import { cpSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -46,7 +49,7 @@ function boot(): void {
 }
 
 /** Write the directory index so that it lists the package in this folder. */
-function list(root: string, version = VERSION): string {
+function list(root: string, version = VERSION, over: Record<string, unknown> = {}): string {
   const hashed = digestOfDirectory(root);
   if (!hashed.ok) throw new Error(hashed.message);
   const digest = hashed.digest;
@@ -67,6 +70,7 @@ function list(root: string, version = VERSION): string {
     riskTier: "declarative",
     sizeBytes: 512,
     digest,
+    ...over,
   }]));
   return digest;
 }
@@ -328,5 +332,280 @@ describe("a package's signal source", () => {
     expect(await listed()).toEqual([{ ...view, ready: false }]);
     await storeSecret();
     expect(await listed()).toEqual([{ ...view, ready: true }]);
+  });
+});
+
+describe("a package's polled signal source", () => {
+  let server: Server;
+  let items: Record<string, unknown>[];
+  let asked: (string | undefined)[];
+  let status: number;
+  let clock: string;
+  const POLL_ID = "com.example.feed";
+  const POLL_TOPIC = `package.${POLL_ID}.feed.alert_raised`;
+
+  beforeEach(async () => {
+    items = [{ kind: "alert_raised", alert: { uid: "old", service: "billing" } }];
+    asked = [];
+    status = 200;
+    clock = now;
+    server = createServer((request, response) => {
+      asked.push(request.headers.authorization);
+      response.writeHead(status, { "content-type": "application/json" });
+      response.end(JSON.stringify({ items }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const origin = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`;
+
+    const root = join(dir, "feed");
+    mkdirSync(join(root, "signals"), { recursive: true });
+    const manifest = JSON.parse(readFileSync(join(dir, "package", "clarkcant.json"), "utf8")) as Record<string, unknown>;
+    writeFileSync(join(root, "clarkcant.json"), JSON.stringify({
+      ...manifest,
+      id: POLL_ID,
+      facets: [{ kind: "signal-source", id: "feed", entry: "signals/feed.json", isolation: "declarative", ingress: "poll", origins: [{ origin, purpose: "Read alerts" }] }],
+    }));
+    writeFileSync(join(root, "signals", "feed.json"), JSON.stringify({
+      schemaVersion: 1,
+      poll: { url: `${origin}/alerts`, items: "items", intervalSeconds: 60, auth: { header: "Authorization" } },
+      event: { id: "alert.uid", name: "kind", events: ["alert_raised"], payload: { service: "alert.service" } },
+    }));
+    const digest = list(root, VERSION, { packageId: POLL_ID, declaredReach: { origins: [{ origin, purpose: "Read alerts" }], secrets: [], browserTokens: [] } });
+    const installed = await authed("POST", "/packages/install", { packageId: POLL_ID, version: VERSION, localDigest: digest });
+    expect(installed.body).toMatchObject({ state: "active" });
+  });
+
+  afterEach(async () => {
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  const polled = () => packageSignalSources({ db: services.runtime.db, nodeId: services.runtime.identity.nodeId, dataDir: dir }, POLL_ID)[0]!;
+  const polling = () => createPackageSignalPolling(services, { now: () => clock as Instant, env: { CC_EGRESS_ALLOW_PRIVATE_NETWORK: "1" } });
+  const passMinutes = (minutes: number) => {
+    clock = new Date(Date.parse(clock) + minutes * 60_000).toISOString();
+  };
+
+  async function listen(): Promise<void> {
+    const opened = await authed("POST", "/conversations", { title: "Feed" });
+    const tool = createAutomationTools({
+      db: services.runtime.db,
+      nodeId: services.runtime.identity.nodeId,
+      principalId: services.runtime.identity.ownerPrincipalId,
+      conversationId: (opened.body as { conversationId: string }).conversationId,
+      now: () => now as Instant,
+      newId: services.conductor.newId,
+      ownedRoots: () => [dir],
+      dataDir: dir,
+    }).find((candidate) => candidate.name === "create_automation")!;
+    const made = (await tool.execute({ summary: "Báo cảnh báo", topic: POLL_TOPIC, action: "remind", message: "có cảnh báo" } as never)) as { text: string };
+    expect(made.text).toContain(`request_secret with name "${polled().secretName}"`);
+  }
+
+  async function storeKey(): Promise<void> {
+    const { secretName, consumer } = polled();
+    const stored = await authed("POST", "/credentials", { fields: [{ name: secretName, value: SECRET, kind: "token", consumer }] });
+    expect(stored.status).toBe(201);
+  }
+
+  it("is not asked until a standing request listens and its key is stored, and is not delivered to", async () => {
+    await polling().pollDue();
+    await listen();
+    await polling().pollDue();
+    expect(asked).toEqual([]);
+    const delivery = await handleRequest(deps, { method: "POST", path: `/signals/package/${POLL_ID}/feed`, query: {}, headers: {}, body: "{}" });
+    expect(delivery.status).toBe(404);
+  });
+
+  it("takes only what is new after its first answer, once, across a restart", async () => {
+    await listen();
+    await storeKey();
+    expect(await polling().pollDue()).toBe(0);
+    expect(asked).toEqual([`Bearer ${SECRET}`]);
+    // Not due yet.
+    await polling().pollDue();
+    expect(asked).toHaveLength(1);
+
+    items = [...items, { kind: "alert_raised", alert: { uid: "new", service: "search" } }];
+    passMinutes(2);
+    expect(await polling().pollDue()).toBe(1);
+    service.stop();
+    services.runtime.close();
+    boot();
+    passMinutes(2);
+    expect(await polling().pollDue()).toBe(0);
+    expect(signals()).toHaveLength(1);
+    expect(signals()[0]).toMatchObject({ topic: POLL_TOPIC, payload: { service: "search" } });
+  });
+
+  it("backs off when refused, says so once, and never asks a private address unless the node allows it", async () => {
+    await listen();
+    await storeKey();
+    await createPackageSignalPolling(services, { now: () => clock as Instant, env: {} }).pollDue();
+    expect(asked).toEqual([]);
+
+    status = 401;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      passMinutes(60);
+      await polling().pollDue();
+    }
+    expect(signals()).toEqual([]);
+    const notices = allRows<{ body: string }>(services.runtime.db, "SELECT body FROM notifications WHERE source_kind = 'automation'");
+    expect(notices).toHaveLength(1);
+    expect(notices[0]?.body).not.toContain(SECRET);
+  });
+});
+
+describe("what the poller will not do", () => {
+  let server: Server;
+  let items: Record<string, unknown>[];
+  let origin: string;
+  let asked: number;
+  let clock: string;
+  const POLL_ID = "com.example.feed";
+  const event = (uid: string) => ({ kind: "alert_raised", alert: { uid, service: uid } });
+
+  beforeEach(async () => {
+    items = [event("old")];
+    asked = 0;
+    clock = now;
+    server = createServer((_request, response) => {
+      asked += 1;
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ items }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    origin = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`;
+  });
+
+  afterEach(async () => {
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  /** The feed installed from `at`, listened to, with its key stored. */
+  async function watch(at: string, key = SECRET): Promise<{ intentId: string }> {
+    const root = join(dir, "feed");
+    mkdirSync(join(root, "signals"), { recursive: true });
+    const manifest = JSON.parse(readFileSync(join(dir, "package", "clarkcant.json"), "utf8")) as Record<string, unknown>;
+    writeFileSync(join(root, "clarkcant.json"), JSON.stringify({
+      ...manifest,
+      id: POLL_ID,
+      facets: [{ kind: "signal-source", id: "feed", entry: "signals/feed.json", isolation: "declarative", ingress: "poll", origins: [{ origin: at, purpose: "Read alerts" }] }],
+    }));
+    writeFileSync(join(root, "signals", "feed.json"), JSON.stringify({
+      schemaVersion: 1,
+      poll: { url: `${at}/alerts`, items: "items", intervalSeconds: 60, auth: { header: "Authorization" } },
+      event: { id: "alert.uid", name: "kind", events: ["alert_raised"], payload: { service: "alert.service" } },
+    }));
+    const digest = list(root, VERSION, { packageId: POLL_ID, declaredReach: { origins: [{ origin: at, purpose: "Read alerts" }], secrets: [], browserTokens: [] } });
+    expect((await authed("POST", "/packages/install", { packageId: POLL_ID, version: VERSION, localDigest: digest })).body).toMatchObject({ state: "active" });
+    const opened = await authed("POST", "/conversations", { title: "Feed" });
+    const tool = createAutomationTools({
+      db: services.runtime.db,
+      nodeId: services.runtime.identity.nodeId,
+      principalId: services.runtime.identity.ownerPrincipalId,
+      conversationId: (opened.body as { conversationId: string }).conversationId,
+      now: () => now as Instant,
+      newId: services.conductor.newId,
+      ownedRoots: () => [dir],
+      dataDir: dir,
+    }).find((candidate) => candidate.name === "create_automation")!;
+    await tool.execute({ summary: "Báo cảnh báo", topic: `package.${POLL_ID}.feed.alert_raised`, action: "remind", message: "có cảnh báo" } as never);
+    const { secretName, consumer } = polled();
+    expect((await authed("POST", "/credentials", { fields: [{ name: secretName, value: key, kind: "token", consumer }] })).status).toBe(201);
+    const [made] = allRows<{ intent_id: string }>(services.runtime.db, "SELECT intent_id FROM persistent_intents");
+    return { intentId: made!.intent_id };
+  }
+
+  const polled = () => packageSignalSources({ db: services.runtime.db, nodeId: services.runtime.identity.nodeId, dataDir: dir }, POLL_ID)[0]!;
+  const polling = (options: Parameters<typeof createPackageSignalPolling>[1] = {}) =>
+    createPackageSignalPolling(services, { now: () => clock as Instant, env: { CC_EGRESS_ALLOW_PRIVATE_NETWORK: "1" }, ...options });
+  const pass = async (options: Parameters<typeof createPackageSignalPolling>[1] = {}) => {
+    clock = new Date(Date.parse(clock) + 7 * 60 * 60_000).toISOString();
+    return polling(options).pollDue();
+  };
+  const kept = () =>
+    JSON.stringify([
+      allRows(services.runtime.db, "SELECT last_error FROM signal_poll_state"),
+      allRows(services.runtime.db, "SELECT title, body FROM notifications"),
+    ]);
+
+  it("never keeps or shows the key, whatever goes wrong", async () => {
+    await watch(origin, "tok-AAA\nBBB-secret");
+    for (let attempt = 0; attempt < 3; attempt += 1) await pass();
+    expect(asked).toBe(0);
+    expect(kept()).toContain("bad-key");
+    // A client that repeats the request in its error.
+    const echoing: typeof globalThis.fetch = (_url, init) => Promise.reject(new Error(`failed with ${JSON.stringify(init?.headers)}`));
+    const { secretName, consumer } = polled();
+    await authed("POST", "/credentials", { fields: [{ name: secretName, value: SECRET, kind: "token", consumer }] });
+    for (let attempt = 0; attempt < 3; attempt += 1) await pass({ fetch: echoing });
+    expect(kept()).toContain("network");
+    expect(kept()).not.toMatch(/BBB-secret|shared with the monitoring|Bearer/u);
+  });
+
+  it("replays nothing when an answer comes back shorter and then whole, and reads past a hundred items", async () => {
+    await watch(origin);
+    await pass();
+    items = [];
+    await pass();
+    items = [event("old")];
+    expect(await pass()).toBe(0);
+    items = [...Array.from({ length: 100 }, (_, index) => event(`n${String(index)}`)), event("old")];
+    let recorded = 0;
+    for (let round = 0; round < 5; round += 1) recorded += await pass();
+    expect(recorded).toBe(100);
+    items = [...items, event("last")];
+    expect(await pass()).toBe(1);
+  });
+
+  it("records only so many in a pass, and the rest even after the source stops listing them", async () => {
+    await watch(origin);
+    await pass();
+    items = Array.from({ length: 45 }, (_, index) => event(`n${String(index)}`));
+    expect(await pass()).toBe(20);
+    expect(signals()).toHaveLength(20);
+    items = [];
+    const before = asked;
+    expect(await pass()).toBe(20);
+    expect(await pass()).toBe(5);
+    // The waiting ones are recorded without asking again.
+    expect(asked).toBe(before);
+    expect(await pass()).toBe(0);
+    expect(asked).toBe(before + 1);
+    expect(signals()).toHaveLength(45);
+  });
+
+  it("tries the next checked address when one does not answer, on a connection of its own", async () => {
+    const port = (server.address() as AddressInfo).port;
+    const fetcher = pinnedFetch([{ address: "127.0.0.2", family: 4 }, { address: "127.0.0.1", family: 4 }]);
+    const sockets: number[] = [];
+    server.on("connection", () => sockets.push(1));
+    for (let time = 0; time < 2; time += 1) {
+      const response = await fetcher(`http://feed.test:${String(port)}/alerts`, { headers: {} });
+      expect(await response.json()).toEqual({ items });
+    }
+    expect(sockets).toHaveLength(2);
+  });
+
+  it("starts over after nothing listened, instead of raising what happened meanwhile", async () => {
+    const { intentId } = await watch(origin);
+    await pass();
+    expect((await authed("POST", `/automations/${intentId}/state`, { state: "paused" })).status).toBe(200);
+    await pass();
+    items = [event("old"), event("while-paused")];
+    expect((await authed("POST", `/automations/${intentId}/state`, { state: "active" })).status).toBe(200);
+    expect(await pass()).toBe(0);
+    items = [...items, event("after")];
+    expect(await pass()).toBe(1);
+  });
+
+  it("looks the name up and connects only to the address it checked", async () => {
+    // A public name whose answers are this machine or a private network, in the spellings a literal check misses.
+    await watch("https://feed.example.com");
+    for (const address of ["127.0.0.1", "100.64.0.1", "64:ff9b::7f00:1"]) {
+      await pass({ env: {}, lookup: async () => [{ address, family: address.includes(":") ? 6 : 4 }] });
+    }
+    expect(asked).toBe(0);
+    expect(kept()).toContain("private-address");
   });
 });

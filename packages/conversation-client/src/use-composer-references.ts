@@ -5,6 +5,7 @@ import { COMPOSER_REFERENCES_MAX, type ComposerReference, type ComposerSuggestio
 
 import type { GatewayClient } from "./api.ts";
 import { type ActiveTrigger, activeTrigger, commandFullyTyped, liveReferences, replaceToken, withoutToken } from "./composer-trigger.ts";
+import { refusalReason } from "./node-view-refusal.ts";
 
 /** A reference the person chose, keyed by the row it came from so choosing the same thing twice keeps one. */
 export interface ChosenReference {
@@ -119,7 +120,7 @@ export function useComposerReferences({
         .catch((cause: unknown) => {
           if (sequence.current !== mine) return;
           setSuggestions([]);
-          setFailed(cause instanceof Error ? cause.message : String(cause));
+          setFailed(refusalReason(cause));
         })
         .finally(() => {
           if (sequence.current === mine) setLoading(false);

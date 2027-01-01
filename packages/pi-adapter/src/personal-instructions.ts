@@ -7,6 +7,10 @@
  * whole safety story of the feature, and it is enforced by construction rather than by review —
  * `composePersonalInstructions` has no way to remove anything except its own previous section.
  *
+ * It is sent as the run's forced system prompt, not as one of Pi's named prompt sections. Pi records sections in the
+ * session and keeps them after they are removed, while this text is checked per model, may be turned off at any time
+ * and is not meant to be written into session files.
+ *
  * Three properties the callers rely on:
  *
  *   - **Empty means absent.** A disabled or blank preference leaves the prompt byte-for-byte as it

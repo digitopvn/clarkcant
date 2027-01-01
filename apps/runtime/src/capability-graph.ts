@@ -12,6 +12,8 @@ import {
   type CapabilitySource,
   type DiscoveryProviderReport,
   type Instant,
+  type RuntimeInventoryList,
+  RUNTIME_INVENTORY_KINDS,
   capabilityCandidateIdSchema,
   capabilityCandidateSchema,
   capabilityQuerySchema,
@@ -40,7 +42,7 @@ import { nodeToolCatalogue } from "./tool-catalogue.ts";
  * The resource and capability graph: one question, "what could help with X?", over what this node already knows.
  *
  * Read-only. It is computed from the registry, the installed package generations, the tools and services running here,
- * what pi loads, the indexed projects still inside an approved folder, the coding agents found installed, what paired nodes say they will run for this one and
+ * what pi loads, the indexed projects still inside an approved folder, the coding agents found installed and what they say they have, what paired nodes say they will run for this one and
  * what the configured directories list. It keeps no
  * second registry and scans no folder. A candidate is information: nothing here grants, enables or installs, and no
  * setting value, credential, token or file path is read into one.
@@ -67,6 +69,12 @@ type Draft = Omit<CapabilityCandidate, "version" | "candidateId" | "provenance" 
   origin?: string;
   trust: CapabilityCandidate["provenance"]["trust"];
   digest?: string;
+};
+
+const INVENTORY_FORM: Record<RuntimeInventoryList, CapabilityCandidate["form"]> = {
+  skills: "skill",
+  extensions: "extension",
+  mcpServers: "mcp-server",
 };
 
 interface Gathered {
@@ -328,6 +336,35 @@ export function capabilityGraphProviders(services: CapabilityGraphServices, now:
     };
   });
 
+  // What those agents have of their own. Asked apart from the list of agents, so a slow one costs only its inventory.
+  const inventories = provider("runtimeinventory", ["runtime"], now, async () => {
+    const agents = services.codingAgents?.agents ?? [];
+    const answers = await Promise.all(
+      agents.map(async (agent) => ({ agent, inventory: await agent.inventory().catch(() => undefined) })),
+    );
+    const silent = answers.filter((entry) => entry.inventory === undefined).length;
+    return {
+      ...(silent === 0 ? {} : { note: `${String(silent)} coding agents could not list what they have` }),
+      drafts: answers.flatMap(({ agent, inventory }): Draft[] => {
+        if (inventory === undefined || (agent.state !== "available" && agent.state !== "not-signed-in")) return [];
+        const { runtimeId, displayName } = agent.adapter;
+        const signedOut = agent.state === "not-signed-in";
+        return RUNTIME_INVENTORY_KINDS.flatMap(({ list }) => inventory[list].map((entry): Draft => ({
+          key: `${runtimeId}\n${list}\n${entry.name}`,
+          source: "runtime",
+          form: INVENTORY_FORM[list],
+          title: entry.name,
+          summary: `${displayName} has this; only work handed to ${displayName} uses it.${entry.description === undefined ? "" : ` ${entry.description}`}`,
+          availability: signedOut ? "needs-connection" : "available",
+          ...(signedOut ? { requires: { credential: true } } : {}),
+          location: { nodeId, runtimeId },
+          origin: `${displayName} inventory`,
+          trust: "unverified",
+        })));
+      }),
+    };
+  });
+
   const peers = provider("peers", ["peer"], now, async (query) => {
     const paired = listPeers(db).filter((peer) => peer.trustedAt !== null && peer.revokedAt === null);
     const say = ownerHostText(services.runtime);
@@ -374,7 +411,7 @@ export function capabilityGraphProviders(services: CapabilityGraphServices, now:
     };
   });
 
-  return [registered, tools, packages, mcpServers, pi, projects, runtimes, peers, directory];
+  return [registered, tools, packages, mcpServers, pi, projects, runtimes, inventories, peers, directory];
 }
 
 /** Lower case without diacritics, so "lịch" and "lich" find each other. */

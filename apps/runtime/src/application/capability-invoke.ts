@@ -16,6 +16,7 @@ import {
 } from "@clarkcant/contracts";
 import {
   type ApprovalRecord,
+  type ExecutionIntent,
   type ExecutionQuestion,
   decideWithGrants,
   grantOfferFor,
@@ -193,6 +194,10 @@ export interface CapabilityInvokeRequest {
    * `LEDGER_UNAVAILABLE` with nothing sent.
    */
   beforeSend?: (call: { effectCategory: EffectCategory; description: string }) => void;
+  /** Set by the node for a call a standing task's worker made: the effects its routine was given decide it. */
+  intent?: ExecutionIntent;
+  /** Nobody is watching this call: where the policy would ask, it is refused and no card is raised. */
+  unattended?: true;
   /** Jobs are only started by a host-validated widget binding with a durable origin tuple. */
   jobOrigin?: JobOrigin;
   onJobSettled?: (outcome: JobRunOutcome) => void;
@@ -465,7 +470,9 @@ export async function invokeCapability(
     // enough, and a prohibition or a hard boundary is read before the intent matters. A frame's own call is not the
     // person asking unless they pressed inside it, and one press stands behind one call that changes something.
     intent:
-      request.frame !== undefined
+      request.intent !== undefined
+        ? request.intent
+        : request.frame !== undefined
         ? { kind: "frame", pressed: request.frame.press() === "fresh" }
         : request.origin === undefined
           ? { kind: "interactive" }
@@ -502,6 +509,14 @@ export async function invokeCapability(
       state: { capability: request.ref },
     });
     if (refusedByGuard !== undefined) return refused(403, "POLICY_REFUSED", `${refusedByGuard}; nothing was run`);
+  }
+
+  if (decided.kind === "ask" && request.unattended === true) {
+    return refused(
+      409,
+      "APPROVAL_UNAVAILABLE",
+      `${decided.approvalSpec.because}, so it needs a person's approval, and a background task does not wait on a card; nothing was run`,
+    );
   }
 
   if (decided.kind === "ask") {

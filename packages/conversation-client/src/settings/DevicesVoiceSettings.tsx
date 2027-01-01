@@ -14,6 +14,7 @@ import type { PreferencesHandle } from "./controls/use-preferences.ts";
 import { onDesktopAway } from "../desktop-away.ts";
 import { useT } from "../i18n/locale-context.tsx";
 import type { MessageKey } from "../i18n/messages.ts";
+import { refusalReason, languageOf } from "../node-view-refusal.ts";
 
 /**
  * Devices & Voice: how Clark hears and speaks.
@@ -176,7 +177,7 @@ function VoicePicker({ client, prefs }: { client: GatewayClient; prefs: Preferen
         if (cancelled) return;
         // Reported rather than left blank: a node that cannot answer and a node with no voice gateway would
         // otherwise look identical, and only one of them is worth acting on.
-        setProblem(cause instanceof Error ? cause.message : t("settings.voice.capabilitiesFailed"));
+        setProblem(cause instanceof Error ? refusalReason(cause, languageOf(t)) : t("settings.voice.capabilitiesFailed"));
       });
     return () => {
       cancelled = true;

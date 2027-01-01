@@ -20,9 +20,9 @@ import { taskResourceSchema, type TaskResource } from "./tasks.ts";
  * asked about, and a run, a delegation or a retry started from it may narrow it but never widen it. It runs through the
  * existing signal, intent and task path; it is not a second scheduler.
  *
- * Standing intents carry the parts the host can enforce today: resources, effects, the node that runs them, channel
- * delivery targets and a wall-clock limit per run. Capabilities and the token and cost budgets are declared here but
- * nothing sets or enforces them for a standing intent yet.
+ * Standing intents carry the parts the host can enforce today: resources or capabilities, effects, the node that runs
+ * them, channel delivery targets and time and token limits per run. The cost budget is declared here but nothing sets
+ * or enforces it for a standing intent yet.
  */
 
 /** The version of the execution envelope. */
@@ -33,14 +33,16 @@ export const deliveryOutcomeSchema = z.enum(["succeeded", "failed", "needs-input
 export type DeliveryOutcome = z.infer<typeof deliveryOutcomeSchema>;
 
 /**
- * Where a result goes. The conversation the work was set up in, the inbox, this device's notifications, web push, or
- * an external channel through an account connection. A channel is named by connection and a target within it; being
- * connected is not enough, the envelope has to name it.
+ * What a standing request asks about where its results go, beyond the conversation it was set up in, which always gets
+ * every result. `inbox` narrows which routine outcomes leave an inbox entry, and so which OS and web notifications are
+ * drawn from it; `channel` adds a copy on an external channel through an account connection. A channel is named by
+ * connection and a target within it; being connected is not enough, the envelope has to name it.
+ *
+ * There is no `conversation` or `os-notification` target: neither has anything to choose, and a target nothing reads
+ * would be a setting that does nothing.
  */
 export const deliveryTargetSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("conversation"), on: z.array(deliveryOutcomeSchema).min(1).max(4) }),
   z.strictObject({ kind: z.literal("inbox"), on: z.array(deliveryOutcomeSchema).min(1).max(4) }),
-  z.strictObject({ kind: z.literal("os-notification"), on: z.array(deliveryOutcomeSchema).min(1).max(4) }),
   z.strictObject({ kind: z.literal("web-push"), on: z.array(deliveryOutcomeSchema).min(1).max(4) }),
   z.strictObject({
     kind: z.literal("channel"),

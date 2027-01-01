@@ -119,7 +119,19 @@ export const workerBriefEnvelopeSchema = z.strictObject({
    * one, so a worker given a channel only to read context does not offer `run_command` or `use_browser` tools the host
    * would refuse on every call. Absent means the channel, when there is one, carries every kind.
    */
-  hostChannels: z.array(z.enum(["command", "browser", "context"])).max(3).optional(),
+  hostChannels: z.array(z.enum(["command", "browser", "context", "capability"])).max(4).optional(),
+  /**
+   * The installed capabilities a routine with no folder may call through the host. Each is offered only when
+   * `allowedCapabilityRefs` also grants it, and the host checks every call again.
+   */
+  hostCapabilities: z
+    .array(z.strictObject({
+      ref: z.string().min(1).max(200),
+      summary: z.string().max(500),
+      inputSchema: z.record(z.string(), z.unknown()).optional(),
+    }))
+    .max(8)
+    .optional(),
   /**
    * Project guidance the host found applies to this task (#433), stated after the goal: how to do the work in the
    * folders it was given. Guidance only — it grants nothing the rest of this brief does not.

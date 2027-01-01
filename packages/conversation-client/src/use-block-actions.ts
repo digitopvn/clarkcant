@@ -24,7 +24,7 @@ import type { MessageKey } from "./i18n/messages.ts";
 import type { AttachmentComposerState } from "./use-attachment-composer.ts";
 import type { SendOptions } from "./use-turn-send.ts";
 import type { WebsiteReviews } from "./website-reviews.ts";
-import { nodeDecidedRefusal, nodeViewRefusalText, refusalReason, refusalSentence, retryNext, retryableFailure } from "./node-view-refusal.ts";
+import { nodeDecidedRefusal, nodeViewRefusalText, refusalReason, refusalSentence, retryNext, retryableFailure, languageOf } from "./node-view-refusal.ts";
 import type { TerminalFirstState } from "./terminal-card.tsx";
 import { signInStartRefused, signOutRefused, signOutSettled, useProviderSignIns } from "./use-provider-sign-ins.ts";
 import { useModelPickerPort } from "./use-model-picker-port.ts";
@@ -121,7 +121,7 @@ export function browserSessionRefused(error: unknown, t: (key: MessageKey) => st
  * reason without its code.
  */
 export function feedbackRefusalReason(error: unknown, t: (key: MessageKey) => string): string {
-  return error instanceof Error ? refusalReason(error) : t("commandCard.failed");
+  return error instanceof Error ? refusalReason(error, languageOf(t)) : t("commandCard.failed");
 }
 
 /**
@@ -278,7 +278,7 @@ export function developStartRefused(error: unknown, t: (key: MessageKey) => stri
   if (unread !== undefined) return { status: "unknown", message: unread };
   // A start for a folder the node already watches picks that session up again, so starting the same folder again is safe.
   const retry = retryableFailure(error) ? { next: "retry" as const, ...(root === undefined ? {} : { root }) } : {};
-  return { status: "failed", message: fillMessage(t("commandCard.develop.startFailed"), { reason: refusalReason(error) }), ...retry };
+  return { status: "failed", message: fillMessage(t("commandCard.develop.startFailed"), { reason: refusalReason(error, languageOf(t)) }), ...retry };
 }
 
 /**
@@ -291,7 +291,7 @@ export function developStartRefused(error: unknown, t: (key: MessageKey) => stri
 export function forgetRefused(error: unknown, t: (key: MessageKey) => string): CommandActionState {
   const unread = nodeViewRefusalText(error, t, "shell.nodeView.answered");
   if (unread !== undefined) return { status: "unknown", message: unread };
-  return { status: "failed", message: fillMessage(t("commandCard.develop.forgetFailed"), { reason: refusalReason(error) }), ...retryNext(error) };
+  return { status: "failed", message: fillMessage(t("commandCard.develop.forgetFailed"), { reason: refusalReason(error, languageOf(t)) }), ...retryNext(error) };
 }
 
 /** What a Forget press did, saying so when the folder stays reachable through a folder that holds it. */
@@ -457,6 +457,8 @@ export interface CommandPressDeps {
   signOut: (providerId: string) => Promise<{ signedOut: boolean }>;
   openConversation?: (conversationId: string) => void;
   newConversation?: () => void;
+  /** Asks for the editor of a skill's new version, as the command a person could type. */
+  editSkill?: (skillName: string) => void;
 }
 
 export interface CommandPresses {
@@ -524,7 +526,7 @@ export function commandPresses(deps: CommandPressDeps): CommandPresses {
           (error: unknown) =>
             settleThis({
               status: "failed",
-              message: fillMessage(t("commandCard.thinking.failed"), { reason: refusalReason(error) }),
+              message: fillMessage(t("commandCard.thinking.failed"), { reason: refusalReason(error, languageOf(t)) }),
               ...retryNext(error),
             }),
         );
@@ -584,22 +586,25 @@ export function commandPresses(deps: CommandPressDeps): CommandPresses {
               message: t(`commandCard.work.${result.outcome}`),
               now: result.outcome === "requested" ? "stopping" : result.outcome === "already-ended" ? "ended" : "stopped",
             }),
-          (error: unknown) => settleThis({ status: "failed", message: fillMessage(t("commandCard.work.failed"), { reason: refusalReason(error) }) }),
+          (error: unknown) => settleThis({ status: "failed", message: fillMessage(t("commandCard.work.failed"), { reason: refusalReason(error, languageOf(t)) }) }),
         );
         return;
       case "set-automation":
         settleThis({ status: "pending" });
         void client.setAutomationState(action.intentId, action.state).then(
           () => settleThis({ status: "done", message: t(`commandCard.automation.${action.state}`), now: action.state }),
-          (error: unknown) => settleThis({ status: "failed", message: fillMessage(t("commandCard.automation.failed"), { reason: refusalReason(error) }) }),
+          (error: unknown) => settleThis({ status: "failed", message: fillMessage(t("commandCard.automation.failed"), { reason: refusalReason(error, languageOf(t)) }) }),
         );
         return;
       case "skill-revision":
         settleThis({ status: "pending" });
         void client.actOnSkillRevision(skillRevisionRequest(action)).then(
           () => settleThis({ status: "done", message: t("commandCard.skill.done") }),
-          (error: unknown) => settleThis({ status: "failed", message: fillMessage(t("commandCard.skill.failed"), { reason: refusalReason(error) }) }),
+          (error: unknown) => settleThis({ status: "failed", message: fillMessage(t("commandCard.skill.failed"), { reason: refusalReason(error, languageOf(t)) }) }),
         );
+        return;
+      case "skill-edit":
+        deps.editSkill?.(action.skillName);
         return;
       case "set-execution-mode":
         settleThis({ status: "pending" });
@@ -612,7 +617,7 @@ export function commandPresses(deps: CommandPressDeps): CommandPresses {
           await client.writePreference("execution.mode", action.mode);
           settleThis({ status: "done", message: t("commandCard.mode.switched") });
         }).catch(
-          (error: unknown) => settleThis({ status: "failed", message: fillMessage(t("commandCard.mode.failed"), { reason: refusalReason(error) }) }),
+          (error: unknown) => settleThis({ status: "failed", message: fillMessage(t("commandCard.mode.failed"), { reason: refusalReason(error, languageOf(t)) }) }),
         );
         return;
       case "revoke-permission":
@@ -1121,8 +1126,9 @@ export function useBlockActions({
         signOut: signOutProvider,
         ...(openConversation === undefined ? {} : { openConversation }),
         ...(newConversation === undefined ? {} : { newConversation }),
+        editSkill: (skillName) => void send(`/skills edit ${skillName}`),
       }),
-    [client, conversationId, newConversation, openConversation, signOutProvider, startSignIn, t],
+    [client, conversationId, newConversation, openConversation, send, signOutProvider, startSignIn, t],
   );
 
   /**
@@ -1343,6 +1349,9 @@ export function useBlockActions({
       ...modelPicker,
       readImprovements,
       onStartImprovement: (hypothesisId) => void send(`/improvements work ${hypothesisId}`),
+      onSkillRevision: (request) => client.actOnSkillRevision(request),
+      onDismissImprovement: (hypothesisId) => void send(`/improvements dismiss ${hypothesisId}`),
+      onRestoreImprovements: () => void send("/improvements restore"),
     }),
     [
       addFiles,

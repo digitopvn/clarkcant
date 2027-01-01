@@ -332,7 +332,7 @@ function LiveTerminal({
       try {
         modules = await Promise.all([import("@xterm/xterm"), import("@xterm/addon-fit")]);
       } catch (error) {
-        if (!disposed) setPhase({ kind: "load-failed", reason: error instanceof Error ? error.message : String(error) });
+        if (!disposed) setPhase({ kind: "load-failed", reason: refusalReason(error) });
         return;
       }
       if (disposed) return;
@@ -488,7 +488,7 @@ function LiveTerminal({
       } catch (error) {
         const reason = error instanceof PlainTerminalAddressError
           ? fillMessage(tRef.current("blocks.terminal.needsHttps"), { host: error.host })
-          : error instanceof Error ? error.message : String(error);
+          : refusalReason(error);
         setPhase({ kind: "disconnected", reason });
         return;
       }

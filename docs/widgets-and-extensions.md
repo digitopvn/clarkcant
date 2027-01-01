@@ -528,7 +528,7 @@ The shape is `packageManifestSchema` (`packages/contracts/src/install.ts`); [wid
 An `instructions` facet (declarative, `"schemaVersion": 3`, at most one per package) carries conditional instruction rules in the project-instructions contract. Installing the package applies none of them: the person turns a package's instructions on per project, inside a root already granted, and Clark can ask for that only through `manage_package`, which the execution policy decides. The project's own rules come first, package snippets share a capped slice of each turn's budget, and each snippet is framed as data, withheld above the model's data classes, labelled and audited with the package id and version. Uninstalling the package turns its instructions off everywhere ([open interfaces: package instructions](open-interfaces.md#package-instructions)).
 
 <a id="signal-sources"></a>
-**Signal sources.** A `signal-source` facet (declarative) lets a package describe an outside system whose events standing requests can answer. The facet states its `ingress` mode, in the vocabulary channels use (`webhook`, `poll`, `long-poll`, `stream`, `gateway`, `relay`, `local-watch`); its `entry` is a JSON document (`signalSourceDocumentSchema`, `packages/contracts/src/signal-source.ts`) that says how a delivery is verified and read:
+**Signal sources.** A `signal-source` facet (declarative) lets a package describe an outside system whose events standing requests can answer. The facet states its `ingress` mode, in the vocabulary channels use (`webhook`, `poll`, `long-poll`, `stream`, `gateway`, `relay`, `local-watch`); its `entry` is a JSON document (`signalSourceDocumentSchema`, `packages/contracts/src/signal-source.ts`) that says how a delivery is verified, or where the node asks for events, and how an event is read:
 
 ```json
 { "kind": "signal-source", "id": "monitor", "entry": "signals/monitor.json", "isolation": "declarative", "ingress": "webhook" }
@@ -554,13 +554,32 @@ No package code runs. The node receives the delivery, checks the signature over 
 
 When the execution policy asks before installing, the question names the package's event sources and the events each one reports, read from the package's files. For a listing whose files are not on this node yet, it says the package has event sources that can be named once installed.
 
-Only `webhook` with HMAC-SHA256 is hosted today, on every platform the node runs on. A source with another `ingress` mode installs and is not hosted, and `clark widget validate` fails it. A sender that signs when it sent adds `verify.timestamp`: the header carrying the Unix time in seconds, and what is signed around it, `<signedPrefix><time><separator><body>` (defaults: nothing and `.`). A delivery whose time is more than five minutes from the node's clock is refused, so a captured one cannot be replayed later. For Slack's scheme:
+`webhook` with HMAC-SHA256 and `poll` are hosted, on every platform the node runs on. A source with another `ingress` mode installs and is not hosted, and `clark widget test` fails it. A sender that signs when it sent adds `verify.timestamp`: the header carrying the Unix time in seconds, and what is signed around it, `<signedPrefix><time><separator><body>` (defaults: nothing and `.`). A delivery whose time is more than five minutes from the node's clock is refused, so a captured one cannot be replayed later. For Slack's scheme:
 
 ```json
 { "scheme": "hmac-sha256", "header": "X-Slack-Signature", "prefix": "v0=", "timestamp": { "header": "X-Slack-Request-Timestamp", "separator": ":", "signedPrefix": "v0:" } }
 ```
 
-A node older than this field does not host a source that declares it. **Settings → Extensions** lists an installed package's sources with each delivery path, its topics and whether the secret is saved. Not built yet: the other ingress modes, signature formats that put the time inside the signature header, and naming a package's sources on the install card.
+A node older than this field does not host a source that declares it. **Settings → Extensions** lists an installed package's sources with each delivery path, its topics and whether the secret is saved. Not built yet: the `long-poll`, `stream`, `gateway`, `relay` and `local-watch` modes, and signature formats that put the time inside the signature header.
+
+**Polled sources.** A `poll` source needs no address that the provider can reach: the node asks the provider. Its facet names the one server it is asked at, and its document declares `poll` instead of `verify`:
+
+```json
+{ "kind": "signal-source", "id": "releases", "entry": "signals/releases.json", "isolation": "declarative", "ingress": "poll",
+  "origins": [{ "origin": "https://api.example.com", "purpose": "Read new releases." }] }
+```
+
+```json
+{
+  "schemaVersion": 1,
+  "poll": { "url": "https://api.example.com/releases", "items": "data", "intervalSeconds": 300, "auth": { "header": "Authorization" } },
+  "event": { "id": "uid", "name": "kind", "events": ["published"], "subject": { "type": "release", "id": "uid" } }
+}
+```
+
+The URL must be on one of the facet's `origins`, which are shown as part of what the package reaches. `items` is the path to the list in the answer (omit it when the answer is the list), and each item is read with the same `event` mapping as a delivery. `intervalSeconds` is between 60 and 86400, 300 by default. With `auth`, the node asks only after the person has stored the source's key, and sends it in that header after `prefix` (default `Bearer `); without `auth` there is no key to ask for.
+
+The node asks only while an active standing request listens for one of the source's topics. The first answer is the starting point: what is already listed raises nothing, and later items are recorded once each. A request is a `GET` that follows no redirect, ends after 30 seconds, and reads at most 1 MiB; every item of the list is read, in either order. One pass records at most 20 new events from a source; the others are kept and recorded a minute apart, before the source is asked again. The node looks the name up, refuses it when any answer is a private or loopback address, and connects to the address it checked, unless the node's owner sets `CC_EGRESS_ALLOW_PRIVATE_NETWORK=1`. An answer that shrinks and grows again replays nothing. When nothing listens any more, the next standing request starts from a new starting point. The key is bound to the origin it is sent to, so an update that moves the address asks for it again. Why a try failed is reported in fixed words, never with the request. A source that keeps failing is asked less often, and after three failures in a row the node says so once in the inbox.
 
 The manifest is the package's proposal metadata; it does not by itself grant the host capabilities it requests. The install record adds resolved versions/digests, transitive dependencies, target node, auth/data recipients and approved grants. Fields have a strict schema, and no arbitrary lifecycle script auto-runs. The one exception is the facet kind: from the host that added this rule on, a facet of a kind the host does not know is skipped and reported as declared but not understood, instead of refusing the whole package; it is never run or granted anything, its declared lane can only raise the lane the package's capabilities are granted in, and the installed generation records it so the facet stays inert even after the host learns its kind. The host then offers it in the inbox, with its lane and reach, and turns it on only when the person agrees; it also arrives with an update to another version or an uninstall followed by a fresh install (installing the same running version again, or restoring it, keeps the record). A new facet kind is added without a new `schemaVersion`; a new field needs one. Older hosts still refuse such a package ([widget development §4](widget-development.md#4-package-manifest)).
 

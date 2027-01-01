@@ -264,6 +264,7 @@ Một truy vấn chỉ đọc trên những gì node đã biết, dành cho ch�
 - Mỗi ứng viên là một `CapabilityCandidate`: nguồn, dạng, mức sẵn sàng, readiness khi registry có lưu, những gì còn cần, và provenance (provider, origin, trust). Bản ghi của registry, tool, service và coding agent là `verified` (host tự quan sát); mô tả package và câu trả lời của peer là `publisher-claimed`; mục skill và extension là `unverified`. Mục project là `verified`.
 - Mục từ thư mục (`dprov_directory`) lấy từ cùng thư mục tổng hợp mà `search_directory` đọc: Marketplace, các feed trong `CC_DIRECTORY_MARKETPLACES` và tệp `CC_DIRECTORY_INDEX`. Truy vấn graph chỉ đọc các bản sao đã có trên node và không bao giờ tải, nên nguồn chưa từng được tải sẽ không liệt kê gì và được đếm trong ghi chú của báo cáo; `search_directory` và việc cài đặt mới làm mới feed. Mỗi package chưa cài xuất hiện một lần, với mức `publisher-claimed`. `acquisition` chỉ có khi nguồn là phiên bản npm chính xác hoặc commit git qua https. Branch, khoảng phiên bản, host không tương thích hoặc, từ feed, tag git hay kho mã ở địa chỉ riêng tư viết trực tiếp sẽ cho `unavailable` kèm lý do, và `search_directory` không đưa nút Install cho các trường hợp từ feed hoặc không ghim phiên bản. Mục trỏ tới thư mục, và tag phiên bản trong tệp chỉ mục của bạn, được để cho `search_directory`. Tên miền không được phân giải ở bước này. Việc cài đặt vẫn đi qua thẻ Install của `search_directory`, nơi nguồn được phân giải lại và digest được kiểm tra.
 - Không gì trong câu trả lời cấp quyền, bật, kết nối hay cài đặt. Không đọc giá trị thiết lập, credential, token hay đường dẫn file vào đó, và đoạn văn bản giống secret cùng đường dẫn trên máy (ví dụ trong lỗi của một service) được che đi.
+- Những gì một coding agent tự có (`dprov_runtimeinventory`, nguồn `runtime`) chỉ được liệt kê với adapter có trait `skill-inventory`, `extension-inventory` hoặc `mcp-inventory` là `supported`. Chỉ đọc tên và mô tả, không bao giờ đọc lệnh, địa chỉ hay thiết lập, và không mở session nào. Mục của agent chưa đăng nhập là `needs-connection`. **Chưa adapter nào đang phát hành (Claude Code, Codex, Antigravity) khai các trait này**, nên trên node thật danh sách này còn trống cho tới khi một adapter được kiểm với lệnh liệt kê của chính agent đó bằng tài khoản đã đăng nhập.
 - `need` được so khớp theo từ, không phân biệt hoa thường và dấu tiếng Việt; đây không phải tìm kiếm ngữ nghĩa và không dịch. Bỏ trống thì liệt kê tất cả.
 - Giới hạn: mặc định tối đa 40 ứng viên (`limit`, tối đa 100), 8 giây, và `furthest` dừng ở một nguồn (`granted`, `local`, `runtime`, `peer`, `package`, `directory`; mặc định là tất cả). `providers` cho biết nguồn nào đã trả lời, lỗi, quá giờ hoặc bị bỏ qua, để danh sách ngắn không bị hiểu là đầy đủ. Không quét thư mục nào. Thẻ `/capabilities` nói loại của từng dòng bằng ngôn ngữ của người dùng; những gì package hay skill tự mô tả vẫn giữ nguyên lời của chúng.
 - Node đã ghép cặp không đọc được route này. Nó chỉ có `GET /peers/capabilities`, theo mức chủ node cho phép.
@@ -276,7 +277,7 @@ Host tính các điểm yếu lặp lại từ bản ghi của chính nó khi đ
 
 | Method | Đường dẫn | Kết quả |
 |---|---|---|
-| GET | `/improvements` | `{ version, checkedAt, windowDays, hypotheses }`, tối đa 10. Mỗi mục có `signal`, `subject`, `evidence` (`count` trên `total`, from, to, tối đa 10 id bản ghi), `confidence` (lượng bằng chứng), `finding` và `proposedChange`. |
+| GET | `/improvements` | `{ version, checkedAt, windowDays, hypotheses, dismissed }`, tối đa 10; `dismissed` đếm số mục chủ máy đã ẩn bằng `/improvements dismiss <id>`. Mỗi mục có `signal`, `subject`, `evidence` (`count` trên `total`, from, to, tối đa 10 id bản ghi), `confidence` (lượng bằng chứng), `finding` và `proposedChange`. |
 
 Các dấu hiệu và ngưỡng nằm ở [adaptive-substrate.vi.md](adaptive-substrate.vi.md).
 
@@ -1518,7 +1519,7 @@ curl -X POST localhost:8765/signals/webhook/deploys -H 'content-type: applicatio
 ```
 
 <a id="package-signal-sources"></a>
-Một package đã cài có thể khai báo nguồn tín hiệu ([widgets and extensions](widgets-and-extensions.vi.md#signal-sources)). Lượt gửi của nguồn đi tới `POST /signals/package/{packageId}/{source}`, không cần token của node: JSON riêng của nhà cung cấp, ký bằng HMAC-SHA256 trong header và tiền tố mà package khai báo (ký trên phần thân, hoặc trên thời điểm gửi cùng phần thân khi package khai `verify.timestamp`; thời gian lệch quá năm phút trả `401`). Node ghi `package.<packageId>.<source>.<event>`, khử trùng theo id của sự kiện lấy từ phần thân đã ký. Nó trả `202` khi đã ghi, `200` cho lượt gửi lại hoặc sự kiện mà nguồn không phát, `401` khi chữ ký sai, `404` khi không có nguồn đó hoặc chưa đặt secret, và `413` khi vượt 256 KiB. Sau 30 lần từ chối (`401` hoặc `404`) từ một địa chỉ trong một phút, node trả `429` trước khi đọc bất cứ thứ gì; các bên gửi sau cùng một proxy dùng chung địa chỉ đó. Id sự kiện dạng số quá lớn để đọc chính xác bị từ chối `400`. Id và tham chiếu của đối tượng chỉ được giữ khi là một định danh, không có khoảng trắng hay xuống dòng.
+Một package đã cài có thể khai báo nguồn tín hiệu ([widgets and extensions](widgets-and-extensions.vi.md#signal-sources)). Lượt gửi của nguồn đi tới `POST /signals/package/{packageId}/{source}`, không cần token của node: JSON riêng của nhà cung cấp, ký bằng HMAC-SHA256 trong header và tiền tố mà package khai báo (ký trên phần thân, hoặc trên thời điểm gửi cùng phần thân khi package khai `verify.timestamp`; thời gian lệch quá năm phút trả `401`). Node ghi `package.<packageId>.<source>.<event>`, khử trùng theo id của sự kiện lấy từ phần thân đã ký. Nó trả `202` khi đã ghi, `200` cho lượt gửi lại hoặc sự kiện mà nguồn không phát, `401` khi chữ ký sai, `404` khi không có nguồn đó hoặc chưa đặt secret, và `413` khi vượt 256 KiB. Sau 30 lần từ chối (`401` hoặc `404`) từ một địa chỉ trong một phút, node trả `429` trước khi đọc bất cứ thứ gì; các bên gửi sau cùng một proxy dùng chung địa chỉ đó. Id sự kiện dạng số quá lớn để đọc chính xác bị từ chối `400`. Id và tham chiếu của đối tượng chỉ được giữ khi là một định danh, không có khoảng trắng hay xuống dòng. Nguồn khai `ingress: "poll"` không có địa chỉ nhận (`404`): node tự hỏi bên cung cấp và ghi cùng các topic ([nguồn được hỏi định kỳ](widgets-and-extensions.vi.md#signal-sources)).
 
 Một node đã ghép cặp báo cho node kia biết việc vừa xảy ra bằng `POST /peers/{nodeId}/signals` `{ id, topic, payload?,
 subject?, occurredAt? }` trên gateway của chính nó, với token của chính nó. Signal được xếp vào outbox và chuyển tới peer
@@ -2056,6 +2057,8 @@ bao giờ xuất hiện trong kết quả tìm kiếm: một lần cài có `sou
 và `POST /packages/approvals/{id}/decision` với `granted` trả `409 DIRECTORY_SOURCE_CHANGED` khi lúc đó một nguồn khác
 đã sở hữu listing. Một listing từ marketplace được cài qua đúng những bước kiểm tra như listing từ file.
 
+Quyết định đó còn có thể nêu `candidateId`, một trong các phương án mà câu hỏi đưa ra, và `scope` (`once` là mặc định, `task` hoặc `standing`). `GET /packages/consents` liệt kê các lần đồng ý `task` và `standing` còn hiệu lực, và `POST /packages/consents/{consentId}/revoke` thu hồi một lần ([khoảng trống khả năng](adaptive-substrate.vi.md)).
+
 **Kết quả theo gói, và những gì đã cài.** Một lần tìm không có `packageId` khớp theo gói chứ không theo phiên bản: tối
 đa 10 gói, mỗi gói kèm các phiên bản được liệt kê, mới nhất trước, trong phạm vi 50 dòng. Card hiển thị một dòng cho mỗi
 gói và nguồn, gập các phiên bản khác bên dưới, và đọc `GET /packages` để nói node đã có gì: khi card được vẽ, sau khi
@@ -2533,9 +2536,9 @@ Các kỹ năng được giữ theo phiên bản, dành cho chủ node. Chỉ ng
 | Method | Path | Trả về |
 | --- | --- | --- |
 | GET | `/skill-revisions` | `{ skills }`: bản đang dùng, bản đang thử, bản bị hoàn lại gần nhất và các bản đề xuất kèm phạm vi mỗi bản thêm vào. |
-| POST | `/skill-revisions` | `{ action, skillName, … }` với `action` là `track`, `propose` (`content`), `evaluate` (`revisionId`, `suite`), `try` và `promote` (`revisionId`, `consentedReach`), `stop-trial`, `rollback`, `report-failure`. Trả `{ skill, revisionId?, verdict? }`, hoặc 409 kèm lý do. |
+| POST | `/skill-revisions` | `{ action, skillName, … }` với `action` là `track`, `read`, `draft` (`hypothesisId?`), `propose` (`content`), `evaluate` (`revisionId`, `suite`), `try` và `promote` (`revisionId`, `consentedReach`), `stop-trial`, `rollback`, `report-failure`. Trả `{ skill, revisionId?, verdict?, content?, suite?, results? }`, hoặc 409 kèm lý do. |
 
-Bộ ca có dạng `{ suiteId, cases: [{ caseId, input, checks: [{ kind: "includes" | "excludes", text }] }] }` với 3 đến 50 ca. `evaluate` gọi model hai lần cho mỗi ca và trả lời khi xong; dừng khẩn cấp sẽ kết thúc nó. Mỗi kỹ năng có `evaluationSpend` (`tokens`, `costUsd`).
+Bộ ca có dạng `{ suiteId, cases: [{ caseId, input, checks: [{ kind: "includes" | "excludes", text }] }] }` với 3 đến 50 ca. `evaluate` gọi model hai lần cho mỗi ca và trả lời khi xong; dừng khẩn cấp sẽ kết thúc nó. `read` trả văn bản đang dùng. `draft` nhờ model của node viết văn bản mới và các ca, giữ văn bản làm bản đề xuất chưa thử và trả cả hai; phần đầu tệp không bao giờ do model viết. Mỗi kỹ năng có `evaluationSpend` (`tokens`, `costUsd`).
 
 ## MCP
 

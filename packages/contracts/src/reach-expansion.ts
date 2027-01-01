@@ -226,6 +226,14 @@ function stepKinds(option: AcquisitionPlan): AcquisitionStepKind[] {
   return acquisitionStepKindSchema.options.filter((kind) => option.actions.some((action) => action.kind === kind));
 }
 
+/**
+ * How long a yes to this option may last. Code that runs unconfined on this machine is asked about every time, so it
+ * only ever gets `once`, whatever the plan offers for its other options.
+ */
+export function consentScopesFor(plan: Pick<ReachExpansionPlan, "consentOptions">, option: Pick<AcquisitionPlan, "trustLane">): ConsentScope[] {
+  return option.trustLane === "trusted-native" ? ["once"] : [...plan.consentOptions];
+}
+
 /** The consent a person gives by choosing an option and a scope the plan offered, or why that choice is not one. */
 export function reachConsentFor(
   plan: ReachExpansionPlan,
@@ -233,7 +241,7 @@ export function reachConsentFor(
 ): ReachConsent | string {
   const option = [plan.recommended, ...plan.alternatives].find((item) => item.candidateId === choice.candidateId);
   if (option === undefined) return `${choice.candidateId} is not an option this plan offers`;
-  if (!plan.consentOptions.includes(choice.scope)) return `this plan does not offer consent for ${choice.scope}`;
+  if (!consentScopesFor(plan, option).includes(choice.scope)) return `this plan does not offer consent for ${choice.scope}`;
   return {
     version: REACH_EXPANSION_VERSION,
     planId: plan.planId,
@@ -349,5 +357,7 @@ export function consentDoesNotCover(
   if (newCapabilities.length > 0) return `it now also provides ${newCapabilities.join(", ")}`;
   const wider = reachWidening(consent.reach, option.reach);
   if (wider.length > 0) return `it now also asks to ${wider.join("; ")}`;
+  // A lasting yes kept for unconfined code, however it got there, is not used.
+  if (option.trustLane === "trusted-native" && consent.scope !== "once") return "code that runs unconfined is asked about every time";
   return undefined;
 }

@@ -3,6 +3,7 @@ import { basename, isAbsolute, posix, resolve, win32 } from "node:path";
 
 import { calendarScheduleSchema, deliveryOutcomeSchema, deliveryTargetSchema } from "@clarkcant/contracts";
 import type {
+  CapabilityRef,
   DeliveryOutcome,
   AutomationSchedule,
   DeliveryTarget,
@@ -90,6 +91,11 @@ export interface AutomationToolDeps {
   conversationId: string;
   now: () => Instant;
   newId: (prefix: string) => string;
+  /**
+   * Why a routine with no folder may not be given this installed capability; absent when it may. Without it, no such
+   * routine is set up from here.
+   */
+  routineCapabilityProblem?: (ref: string) => string | undefined;
   /** Every folder this node owns. A folder an automation names must be inside one. */
   ownedRoots: () => readonly string[];
   /** Ask the service to look again now, so a new timer or an edit is picked up without waiting for the interval. */
@@ -146,11 +152,14 @@ function describeWhen(intent: PersistentIntent): string {
 
 function describeDo(action: IntentAction, named = false): string {
   if (action.kind === "remind") return `remind: ${action.message}`;
+  if (action.capabilities !== undefined) {
+    return `task: ${action.goal} · no folder, uses ${action.capabilities.join(", ")} · may ${action.allowedCategories.join(", ") || "only what the execution policy allows unasked"}`;
+  }
   const places = action.resources.map((resource) =>
     resource.kind === "repository" ? `${named ? basename(resource.path) : resource.path} (repository, in its own worktree)` : `${resource.path} (${resource.access})`,
   );
   const where = action.executor === undefined ? "" : ` · runs on ${action.executor}`;
-  return `task: ${action.goal} · in ${places.join(", ")} · may ${action.allowedCategories.join(", ") || "only read"}${where}`;
+  return `task: ${action.goal} · in ${places.join(", ")} · may ${action.allowedCategories.join(", ") || "only what the execution policy allows unasked"}${where}`;
 }
 
 function describe(intent: PersistentIntent, runs: readonly { state: string; createdAt: string; reason?: string | undefined }[]): string {
@@ -266,7 +275,9 @@ function readResources(
   if (resources.length === 0) {
     return {
       ok: false,
-      text: "a task that runs on its own must name the folders or repositories it may touch; ask the user which, and pass them",
+      text:
+        "a task that runs on its own must name the folders or repositories it may touch, or the installed capabilities " +
+        "it may call (capabilities) when it touches no folder; ask the user which, and pass them",
     };
   }
   for (const resource of resources) {
@@ -300,9 +311,32 @@ function readEffects(params: Record<string, unknown>): { ok: true; allowedCatego
   return { ok: true, allowedCategories };
 }
 
+/** The capabilities a routine with no folder may call. Each is checked now and again on every call. */
+function readCapabilities(
+  params: Record<string, unknown>,
+  problem: AutomationToolDeps["routineCapabilityProblem"],
+): { ok: true; refs?: string[] } | { ok: false; text: string } {
+  if (params.capabilities === undefined) return { ok: true };
+  const named = params.capabilities;
+  if (!Array.isArray(named) || named.length === 0 || named.length > 8 || !named.every((ref) => typeof ref === "string")) {
+    return { ok: false, text: "capabilities is a list of up to 8 refs from invoke_capability list" };
+  }
+  if (["folders", "repositories", "executor", "project"].some((key) => params[key] !== undefined)) {
+    return { ok: false, text: "a routine given capabilities takes no folders, repositories, project or executor" };
+  }
+  if (problem === undefined) return { ok: false, text: "a routine that uses capabilities cannot be set up from here" };
+  const refs = [...new Set(named)];
+  for (const ref of refs) {
+    const why = problem(ref);
+    if (why !== undefined) return { ok: false, text: why };
+  }
+  return { ok: true, refs };
+}
+
 function readAction(
   params: Record<string, unknown>,
   owned: ReturnType<typeof ownedResources>,
+  capabilityProblem?: AutomationToolDeps["routineCapabilityProblem"],
 ): { ok: true; action: IntentAction } | { ok: false; text: string } {
   if (params.action === "remind") {
     const message = typeof params.message === "string" ? params.message.trim() : "";
@@ -313,7 +347,11 @@ function readAction(
   const goal = typeof params.goal === "string" ? params.goal.trim() : "";
   if (goal === "") return { ok: false, text: "a task needs a goal: what to do when it matches" };
   const executor = typeof params.executor === "string" && params.executor.trim() !== "" ? params.executor.trim() : undefined;
-  const resources = readResources(params, executor === undefined ? owned : undefined);
+  const capabilities = readCapabilities(params, capabilityProblem);
+  if (!capabilities.ok) return capabilities;
+  const resources = capabilities.refs === undefined
+    ? readResources(params, executor === undefined ? owned : undefined)
+    : { ok: true as const, resources: [] };
   if (!resources.ok) return resources;
   const effects = readEffects(params);
   if (!effects.ok) return effects;
@@ -324,6 +362,7 @@ function readAction(
       goal,
       resources: resources.resources,
       allowedCategories: effects.allowedCategories,
+      ...(capabilities.refs === undefined ? {} : { capabilities: capabilities.refs as CapabilityRef[] }),
       ...(executor === undefined ? {} : { executor }),
     },
   };
@@ -490,7 +529,18 @@ function packageSignalSetup(deps: AutomationToolDeps, topic: string): string {
     return `No installed package yields ${topic}, so nothing will arrive for it. ` +
       (topics.length === 0 ? "No installed package declares a signal source." : `Installed topics: ${topics.join(", ")}.`);
   }
-  const { header, prefix, timestamp } = source.document.verify;
+  const { poll, verify } = source.document;
+  if (verify === undefined) {
+    const asked =
+      `This node asks ${new URL(poll?.url ?? "http://unknown.invalid").origin} for it about every ` +
+      `${String(Math.round((poll?.intervalSeconds ?? 0) / 60))} minutes; events already listed the first time are not taken as new.`;
+    if (poll?.auth === undefined || hasSecret(deps.db, deps.principalId, source.secretName)) return asked;
+    return (
+      `${asked} It needs a key, and nothing is asked until there is one: call request_secret with name ` +
+      `"${source.secretName}", secretKind "token", consumer "${source.consumer}".`
+    );
+  }
+  const { header, prefix, timestamp } = verify;
   const signed =
     timestamp === undefined
       ? "the exact body"
@@ -799,7 +849,7 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
         "the user asks for something to keep happening later, never for work to do now. Anything else that can sign an " +
         "HTTP POST becomes a source the user names: topic webhook.<source>.<what happened>, e.g. webhook.deploys.build.failed. An installed package may declare sources too, as topics package.<package id>.<source>.<event>. " +
         "action task runs Clark work " +
-        "in the folders/repositories named, with only the effects the user gave it (allowedEffects); action remind " +
+        "in the folders/repositories named, or with only the installed capabilities named and no folder at all, with only the effects the user gave it (allowedEffects); action remind " +
         "says a message in this conversation and the inbox. A task can run on another of the user's paired nodes " +
         "(executor, from list_peers): its folders are then that node's paths, and it runs there only within what that " +
         "node's owner allows this one. Ask the user for anything missing instead of guessing.",
@@ -837,6 +887,14 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
             maxItems: 8,
             items: { type: "string" },
             description: "Repositories to change; each run works in its own worktree, never in the user's tree.",
+          },
+          capabilities: {
+            type: "array",
+            maxItems: 8,
+            items: { type: "string" },
+            description:
+              "For a task that touches no folder: the installed capability refs (from invoke_capability list) each run may " +
+              "call, and all it may call; accounts are reached through them. Give no folders, repositories or executor.",
           },
           executor: {
             type: "string",
@@ -923,7 +981,8 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
           }
           if (!named) return refused("PROJECT_AMBIGUOUS", "No task scheduled. Ask for one unambiguous, approved Git project by its exact name.", "Ask the user for the exact project name.");
         }
-        const action = readAction(named ? { ...params, repositories: [named.path] } : params, ownedResources(deps.ownedRoots()));
+        const action = readAction(
+          named ? { ...params, repositories: [named.path] } : params, ownedResources(deps.ownedRoots()), deps.routineCapabilityProblem);
         if (!action.ok) return refused("INVALID_TASK", named ? "No task scheduled. Check the project scope, goal and allowed effects." : action.text, "Correct what the message names and call again.");
         const task = action.action.kind === "task" ? action.action : undefined;
         const localProjectRequest = projectRequest(deps, schedule.schedule, action.action);

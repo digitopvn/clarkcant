@@ -122,6 +122,34 @@ export function claimPairInvite(db: Database, inviteId: string, claimedBy: strin
   return Number(result.changes) > 0;
 }
 
+/**
+ * Keep an invitation another node made and this one used. The same id again, from a node restored from a copy of its
+ * data, replaces what was kept; one this node made is never rewritten.
+ */
+export function rememberUsedInvite(db: Database, invite: PairInvite, claimedBy: string, at: Instant): void {
+  db.prepare(
+    `INSERT INTO pair_invites (invite_id, issuer_node_id, endpoint, fingerprint, created_at, expires_at, claimed_at, claimed_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(invite_id) DO UPDATE SET claimed_at = excluded.claimed_at, claimed_by = excluded.claimed_by, expires_at = excluded.expires_at
+     WHERE pair_invites.issuer_node_id = excluded.issuer_node_id`,
+  ).run(invite.inviteId, invite.issuerNodeId, invite.endpoint, invite.fingerprint, invite.createdAt, invite.expiresAt, at, claimedBy);
+}
+
+/**
+ * The invitation the pairing between two nodes was last introduced by, whichever of the two made it. The node that made
+ * it and the node that used it both keep a row, so each can name that introduction to the other.
+ */
+export function latestInviteBetween(db: Database, self: string, peer: string): { inviteId: string } | undefined {
+  const row = oneRow<{ invite_id: string }>(
+    db,
+    `SELECT invite_id FROM pair_invites
+      WHERE (issuer_node_id = ? AND claimed_by = ?) OR (issuer_node_id = ? AND claimed_by = ?)
+      ORDER BY claimed_at DESC, rowid DESC LIMIT 1`,
+    self, peer, peer, self,
+  );
+  return row === undefined ? undefined : { inviteId: row.invite_id };
+}
+
 export function upsertPeer(db: Database, peer: PeerRecord): void {
   db.prepare(
     `INSERT INTO peers (peer_node_id, endpoint, public_key, fingerprint, token_hash, paired_at, trusted_at, revoked_at, comparison)

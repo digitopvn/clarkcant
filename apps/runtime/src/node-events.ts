@@ -75,6 +75,7 @@ export const TABLES: Readonly<Record<string, readonly NodeEventType[]>> = {
   task_routes: ["work.changed"],
   evidence: ["work.changed"],
   install_plans: ["inbox.changed"],
+  reach_consents: ["inbox.changed"],
   preferences: ["model.changed", "readiness.changed", "inbox.changed"],
   credentials: ["readiness.changed", "model.changed"],
   secrets: ["readiness.changed", "model.changed"],

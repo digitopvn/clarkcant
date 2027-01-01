@@ -11,6 +11,15 @@ sự đồng ý ở B09 bên dưới vẫn áp dụng cho mọi chế độ xem.
 
 ## Unreleased
 
+- In Settings, the sections that need Save (autonomy, the model, the model pool) now say when a change is not saved yet. Turning personal instructions on or off no longer puts back older text.
+- Trong Cài đặt, các phần cần bấm Lưu (tự chủ, model, danh sách model) nay báo khi thay đổi chưa được lưu. Bật hoặc tắt chỉ dẫn riêng không còn ghi đè lại nội dung cũ.
+
+- A detached widget window now grows or shrinks to fit the widget when the widget asks, unless you have sized the window yourself.
+- Cửa sổ widget đã tách nay tự cao lên hoặc thấp xuống theo yêu cầu của widget, trừ khi bạn đã tự chỉnh kích thước cửa sổ.
+
+- In Vietnamese, a refused or failed request is now said in Vietnamese for the common cases (lost connection, unreadable answer, missing item, stale view, emergency stop and others). A reason the node wrote for one particular case is still shown as it was written.
+- Bằng tiếng Việt, yêu cầu bị từ chối hoặc lỗi nay được nói bằng tiếng Việt ở các trường hợp thường gặp (mất kết nối, câu trả lời không đọc được, mục không còn, màn hình đã cũ, dừng khẩn cấp và một số trường hợp khác). Lý do node viết riêng cho một trường hợp vẫn hiện đúng như node viết.
+
 - You can leave "Deny everything" from Settings → Control. Opening the theme list no longer reopens it later, backup copies are not listed as projects, and the Devices panel notices a computer that stopped pairing.
 - Bạn có thể rời "Từ chối tất cả" ngay trong Cài đặt → Kiểm soát. Mở danh sách chủ đề không còn làm nó tự mở lại, bản sao lưu không bị liệt kê thành dự án, và mục Thiết bị nhận ra máy đã ngừng ghép cặp.
 

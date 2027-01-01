@@ -1,5 +1,6 @@
 import { Fragment, type KeyboardEvent as ReactKeyboardEvent, type ReactElement, useCallback, useEffect, useRef, useState } from "react";
 
+import { GapChoices, StandingPermissions, installTitle, shownFacts, type GapChoice, type InstallFacts } from "./gap-choices.tsx";
 import type {
   ApprovalStanding,
   EffectReconcileResponse,
@@ -444,6 +445,8 @@ export function InboxPanel({
       .catch((cause: unknown) => settleDecideFailure(cause, key));
   };
 
+  // What the person picked on each gap question: which choice, and how long the yes lasts.
+  const [gapChoices, setGapChoices] = useState<Readonly<Record<string, GapChoice>>>({});
   /**
    * An install the execution policy asked about. Approving installs exactly the version shown, through the node's own
    * install with every check it makes; denying installs nothing. What the node answered is said in the package's name,
@@ -451,13 +454,17 @@ export function InboxPanel({
    */
   const decideInstall = (item: Extract<WaitingItem, { kind: "install-approval" }>, decision: "granted" | "denied") => {
     const key = waitingKey(item);
+    const choice = decision === "granted" && item.gapRequest !== undefined ? gapChoices[item.approvalId] : undefined;
+    // What is said afterwards names what the yes was for, which may be an alternative.
+    const chosen = item.gapRequest?.options.find((option) => option.candidateId === choice?.candidateId);
     if (inFlight.current !== undefined) return;
     inFlight.current = key;
     setBusy({ key, decision });
     setStatus(undefined);
-    const named = (text: string) => text.replace("{name}", item.displayName).replace("{version}", item.version);
+    const named = (text: string) =>
+      text.replace("{name}", chosen?.displayName ?? item.displayName).replace("{version}", chosen?.version ?? item.version);
     void client
-      .decideInstallApproval(item, decision)
+      .decideInstallApproval(item, decision, choice)
       .then((answer) =>
         settle({
           tone: "done",
@@ -475,7 +482,8 @@ export function InboxPanel({
           settle({ tone: "failed", text: named(t("inbox.install.failed.changed")) });
           return;
         }
-        if (code === "APPROVAL_EXPIRED" || code === "APPROVAL_ALREADY_DECIDED") {
+        // Any refusal with a sentence of its own: "approved but not installed" is only for a yes that was recorded.
+        if (decideFailureCategory(cause) !== "ambiguous") {
           settleDecideFailure(cause, key);
           return;
         }
@@ -1304,7 +1312,7 @@ export function InboxPanel({
                           item.kind === "question" || item.kind === "credential-request"
                             ? item.prompt
                             : item.kind === "install-approval"
-                              ? t("inbox.install.title").replace("{name}", item.displayName).replace("{version}", item.version)
+                              ? installTitle(t, shownFacts(item, gapChoices[item.approvalId]))
                               : item.description,
                         )}
                         className="cc-card cc-inbox-item"
@@ -1404,10 +1412,10 @@ export function InboxPanel({
                               </div>
                             </>
                           )}
-                          {item.kind === "install-approval" && (
+                          {item.kind === "install-approval" && ((shown: InstallFacts) => (
                             <>
                               <span className="cc-card-title">
-                                {t("inbox.install.title").replace("{name}", item.displayName).replace("{version}", item.version)}
+                                {installTitle(t, shown)}
                               </span>
                               {/* Why Clark asked: its own sentence, quoted and attributed, never the node's word about the package. */}
                               {item.gapRequest === undefined ? null : (
@@ -1418,39 +1426,49 @@ export function InboxPanel({
                                   </blockquote>
                                 </figure>
                               )}
+                              {item.gapRequest === undefined ? null : (
+                                <GapChoices
+                                  approvalId={item.approvalId}
+                                  gap={item.gapRequest}
+                                  choice={gapChoices[item.approvalId] ?? {}}
+                                  disabled={busy !== undefined}
+                                  onChoose={(choice) => setGapChoices((held) => ({ ...held, [item.approvalId]: choice }))}
+                                  t={t}
+                                />
+                              )}
                               {/* What the person decides on, in the listing's own words: what it asks for and where it runs. */}
                               <p style={{ margin: 0 }} data-inbox-install-permissions="true">
-                                {item.permissions.length === 0
+                                {shown.permissions.length === 0
                                   ? t("inbox.install.asksNothing")
-                                  : t("inbox.install.asks").replace("{permissions}", item.permissions.join(", "))}
+                                  : t("inbox.install.asks").replace("{permissions}", shown.permissions.join(", "))}
                               </p>
                               {/* Which directory lists it: approving records it, and updates come from there. */}
-                              {item.directorySource === undefined ? null : (
-                                <p style={{ margin: 0, overflowWrap: "anywhere" }} data-inbox-install-source={item.directorySource.kind}>
-                                  {t("inbox.install.listedBy").replace("{source}", item.directorySource.label)}
+                              {shown.directorySource === undefined ? null : (
+                                <p style={{ margin: 0, overflowWrap: "anywhere" }} data-inbox-install-source={shown.directorySource.kind}>
+                                  {t("inbox.install.listedBy").replace("{source}", shown.directorySource.label)}
                                 </p>
                               )}
                               {/* Each origin, key and browser-token provider approving agrees to; the install refuses anything else. */}
-                              <PackageReach reach={item.reach} />
+                              <PackageReach reach={shown.reach} />
                               {/* For an update: what this version adds to or drops from what the installed one reaches. */}
-                              <PackageReachChange change={item.reachChange} />
+                              <PackageReachChange change={shown.reachChange} />
                               {/* What the package can tell Clark about, by the sources' own names. */}
-                              {item.eventSources === undefined ? null : (
+                              {shown.eventSources === undefined ? null : (
                                 <p style={{ margin: 0, overflowWrap: "anywhere" }} data-inbox-install-events="named">
                                   {t("inbox.install.events").replace(
                                     "{sources}",
-                                    item.eventSources.map((source) => `${source.name} (${source.events.join(", ")})`).join("; "),
+                                    shown.eventSources.map((source) => `${source.name} (${source.events.join(", ")})`).join("; "),
                                   )}
                                 </p>
                               )}
-                              {item.eventSourcesUnnamed === undefined ? null : (
+                              {shown.eventSourcesUnnamed === undefined ? null : (
                                 <p style={{ margin: 0 }} data-inbox-install-events="unnamed">{t("inbox.install.eventsUnnamed")}</p>
                               )}
-                              <UnloadedPartsNote kinds={item.notLoaded} />
+                              <UnloadedPartsNote kinds={shown.notLoaded} />
                               <NewPartsNote parts={item.newParts} />
                               {/* What the listing says that this node does not read, so the question does not pass for all of it. */}
-                              <UnreadListingFieldsNote fields={item.unreadFields} />
-                              <p style={{ margin: 0 }}>{t("inbox.install.lane").replace("{lane}", riskLaneLabel(t, item.riskTier))}</p>
+                              <UnreadListingFieldsNote fields={shown.unreadFields} />
+                              <p style={{ margin: 0 }}>{t("inbox.install.lane").replace("{lane}", riskLaneLabel(t, shown.riskTier))}</p>
                               <p className="cc-freshness" style={{ margin: 0 }}>
                                 {t("inbox.install.note")}
                                 {left === undefined ? "" : ` · ${left}`}
@@ -1489,7 +1507,7 @@ export function InboxPanel({
                                 </button>
                               </div>
                             </>
-                          )}
+                          ))(shownFacts(item, gapChoices[item.approvalId]))}
                           {item.kind === "question" && (
                             <>
                               <span className="cc-card-title">{t("inbox.question.title")}</span>
@@ -1566,6 +1584,7 @@ export function InboxPanel({
               )}
             </section>
 
+            <StandingPermissions client={client} refreshKey={load} t={t} />
             <section className="cc-inbox-section" aria-labelledby="cc-inbox-notices">
               <h3 id="cc-inbox-notices" className="cc-inbox-heading" ref={noticesHeading} tabIndex={-1}>
                 {t("inbox.notices.heading")}

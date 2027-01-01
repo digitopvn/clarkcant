@@ -52,6 +52,11 @@ export function capabilityRow(candidate: CapabilityCandidate, locale: "vi" | "en
       return row(say("Dự án trong thư mục được phép", "A project in an approved folder"));
     case "dprov_runtimes":
       return row(say("Trợ lý lập trình đã cài trên máy này", "A coding agent installed on this machine"));
+    case "dprov_runtimeinventory": {
+      const agent = origin.replace(/ inventory$/u, "");
+      const kind = candidate.form === "skill" ? say("Kỹ năng", "Skill") : candidate.form === "mcp-server" ? say("Máy chủ MCP", "MCP server") : say("Tiện ích mở rộng", "Extension");
+      return row(say(`${kind} của ${agent}, chỉ dùng cho việc giao cho trợ lý đó`, `${kind} of ${agent}, used only by work handed to it`));
+    }
     case "dprov_peers": {
       const name = origin.replace(/^paired node /u, "");
       return row(say(`Máy đã ghép cặp ${name} cho biết chạy được`, `Paired machine ${name} says it can run this`));

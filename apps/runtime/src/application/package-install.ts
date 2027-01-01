@@ -627,6 +627,11 @@ interface InstallOptions {
    * question, so the answer carries the conversation on.
    */
   gap?: GapAsk;
+  /**
+   * The person already said yes to exactly this, for the task or as a standing preference (`reach-consents.ts`), so a
+   * gap does not ask again. The execution policy still decides: where it asks or refuses, it does.
+   */
+  consented?: true;
 }
 
 /** What a capability-gap question was asked for, and what the person's answer is bound to. */
@@ -638,6 +643,20 @@ export interface GapAsk {
   plan: ReachExpansionPlan;
   /** The listing's whole declared reach when it was asked about (`listingBinding`). */
   binding: string;
+  /** The other choices the question offered, each pinned to what was listed when it was asked. */
+  alternatives?: GapAlternative[];
+}
+
+/** One choice beside the recommended one, with what a yes to it is checked against. */
+export interface GapAlternative {
+  candidateId: string;
+  packageId: string;
+  version: string;
+  digest: string;
+  binding: string;
+  /** For a listing by a path on this machine: the content digest of its files when the person was asked. */
+  localDigest?: string;
+  sourceId?: string;
 }
 
 /**
@@ -949,7 +968,7 @@ async function installHolding(
   const decision =
     approved !== undefined && asked.kind === "ask"
       ? { kind: "execute" as const, reason: "the person approved this install", audit: true }
-      : options.gap !== undefined && approved === undefined && asked.kind === "execute"
+      : options.gap !== undefined && approved === undefined && options.consented !== true && asked.kind === "execute"
         ? { kind: "ask" as const, reason: "Clark asks before it adds a new package to close a gap" }
         : asked;
 

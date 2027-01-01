@@ -46,6 +46,7 @@ import type { LensIntent } from "./lens/lens-controller.ts";
 import type { TrayCommand } from "./orb-tray/use-context-tray.ts";
 import { readStoredLocale } from "./i18n/locale.ts";
 import { CATALOGS } from "./i18n/messages.ts";
+import { refusalReason } from "./node-view-refusal.ts";
 
 /**
  * What one host method did.
@@ -349,7 +350,7 @@ export async function runAppIntent(decision: AppIntentDecision, host: AppIntentH
     const said = await carryOut(intent, host);
     return { ran: true, say: typeof said === "string" && said !== "" ? said : readBack };
   } catch (cause) {
-    return { ran: false, say: cause instanceof Error && cause.message !== "" ? cause.message : String(cause) };
+    return { ran: false, say: refusalReason(cause) };
   }
 }
 
@@ -698,7 +699,8 @@ export function runAppIntentAtOnce(kind: AppIntentKind, deps: RunAtOnceDeps): Pr
  * Clicks that only open a view the person asked for by pressing its button. The page opens it at once and tells the node
  * beside that: waiting for the node made a button feel dead. Typed commands and sentences still wait, because only the
  * node reads what they mean. In a desktop shell these wait too: opening one can resize the window, and the order of the
- * node's answer against the window collapsing or a notification decides which surface ends up in front.
+ * node's answer against the window collapsing or a notification decides which surface ends up in front. A node that
+ * cannot be asked still does not keep them shut: Settings is where a person looks when it is down.
  */
 const CLICKS_OPENED_AT_ONCE: ReadonlySet<AppIntentKind> = new Set<AppIntentKind>(["settings.open", "inbox.open"]);
 
@@ -737,6 +739,13 @@ export function clickAppIntent(kind: AppIntentKind, deps: ClickAppIntentDeps): P
     (decision) => {
       if (decision.kind !== "none") deps.run(decision);
     },
-    () => deps.onLookupFailed(),
+    (cause: unknown) => {
+      if (!CLICKS_OPENED_AT_ONCE.has(kind)) {
+        deps.onLookupFailed();
+        return;
+      }
+      console.warn(`the node could not be asked about the ${kind}; the page opens it itself`, cause);
+      deps.run({ kind: "intent", intent: { kind, ...deps.target }, requiresConfirmation: false, readBack: "" });
+    },
   );
 }

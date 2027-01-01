@@ -65,6 +65,8 @@ import {
   runRelay,
   superviseDetachedWindow,
   tokenSessions,
+  DETACHED_MIN_CONTENT_HEIGHT,
+  detachedHeightFitter,
 } from "../src/detached-window.mjs";
 import { createNodeCaller } from "../src/node-call.mjs";
 
@@ -1454,5 +1456,58 @@ describe("Clark's performs on a detached frame", () => {
       ["perform_1", { status: "done" }],
       ["perform_2", { status: "no-answer", message: expect.stringContaining("closed") }],
     ]);
+  });
+});
+
+describe("fitting the widget window to its widget", () => {
+  const area = { x: 0, y: 0, width: 1440, height: 900 };
+  /** A window whose frame is 30 pixels taller than its content, as a title bar makes it. */
+  function fakeWindow(start = { y: 100, content: 500 }) {
+    const state = { width: 400, content: start.content, x: 10, y: start.y };
+    return {
+      state,
+      getContentSize: () => [state.width, state.content],
+      setContentSize: (width: number, height: number) => {
+        state.width = width;
+        state.content = height;
+      },
+      getBounds: () => ({ x: state.x, y: state.y, width: state.width, height: state.content + 30 }),
+      setPosition: (x: number, y: number) => {
+        state.x = x;
+        state.y = y;
+      },
+      isDestroyed: () => false,
+    };
+  }
+
+  it("takes the height the widget needs and keeps the width", () => {
+    const window = fakeWindow();
+    const fit = detachedHeightFitter(window, () => area);
+    expect(fit(640)).toEqual({ ok: true, fitted: true });
+    expect(window.state).toMatchObject({ width: 400, content: 640, y: 100 });
+    expect(fit(200)).toEqual({ ok: true, fitted: true });
+    expect(window.state.content).toBe(DETACHED_MIN_CONTENT_HEIGHT);
+  });
+
+  it("stays on the display, moving up only as far as it has to", () => {
+    const window = fakeWindow();
+    detachedHeightFitter(window, () => area)(5_000);
+    expect(window.state.content).toBe(870);
+    expect(window.state.y).toBe(0);
+  });
+
+  it("leaves a size the person chose", () => {
+    const window = fakeWindow();
+    const fit = detachedHeightFitter(window, () => area);
+    window.state.content = 420;
+    expect(fit(700)).toEqual({ ok: true, fitted: false });
+    expect(window.state.content).toBe(420);
+  });
+
+  it("refuses anything that is not a height", () => {
+    const window = fakeWindow();
+    const fit = detachedHeightFitter(window, () => area);
+    for (const value of [Number.NaN, -1, "600", undefined]) expect(fit(value as number)).toMatchObject({ ok: false });
+    expect(window.state.content).toBe(500);
   });
 });

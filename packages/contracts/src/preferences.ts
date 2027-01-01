@@ -18,6 +18,7 @@
  *     and the settings API returns only what this module declares.
  */
 
+import { improvementDismissalsSchema } from "./improvement.ts";
 import { z } from "zod";
 
 import { CODING_AGENT_POSTURE_PREFERENCE, DEFAULT_CODING_AGENT_POSTURE, codingAgentPostureSchema } from "./coding-agents.ts";
@@ -897,6 +898,13 @@ export const PREFERENCE_REGISTRY = {
     default: [],
     schema: githubSelfLoginsPreferenceSchema,
     normalize: normalizeNameList,
+  },
+  "improvements.dismissed": {
+    key: "improvements.dismissed",
+    scope: "node",
+    applies: "immediate",
+    default: {},
+    schema: improvementDismissalsSchema,
   },
   /*
    * The one tile provider maps on this node may show, or none. A setting of the node, written only by the person: an AI

@@ -4,9 +4,10 @@ import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 
 import {
-  RUNTIME_FABRIC_VERSION, nodeIdSchema, runtimeFeatures,
+  RUNTIME_FABRIC_VERSION, RUNTIME_INVENTORY_KINDS, RUNTIME_INVENTORY_LIST_MAX, nodeIdSchema, runtimeFeatures,
+  runtimeInventoryEntrySchema, supportsFeature,
   type AgentRuntimeAdapter, type CodingAgentState, type CodingAgentStatus, type Instant, type RuntimeDescriptor,
-  type RuntimeStatus,
+  type RuntimeInventory, type RuntimeStatus,
 } from "@clarkcant/contracts";
 
 import { probeTools } from "./agent-process.ts";
@@ -158,6 +159,30 @@ export class InstalledAgent implements AgentRuntimeAdapter {
           }
         : {}),
     };
+  }
+
+  /**
+   * The skills, extensions and MCP servers it says it has, for those it has the trait for. Looks first, and asks only a
+   * version the look found. Empty lists for an agent with no such trait; rejects when it was asked and did not answer.
+   */
+  async inventory(): Promise<RuntimeInventory> {
+    const found: RuntimeInventory = { skills: [], extensions: [], mcpServers: [] };
+    await this.probe();
+    const features = this.features();
+    const wanted = RUNTIME_INVENTORY_KINDS.filter(({ trait }) => supportsFeature(features, trait));
+    if (wanted.length === 0 || this.#executable === undefined || this.adapter.inventory === undefined) return found;
+    const said = await this.adapter.inventory(probeTools(this.adapter, this.#executable, this.#cwd, this.#source()));
+    for (const { list } of wanted) {
+      for (const entry of (said[list] ?? []).slice(0, RUNTIME_INVENTORY_LIST_MAX)) {
+        const raw = entry !== null && typeof entry === "object" ? (entry as Record<string, unknown>) : {};
+        const parsed = runtimeInventoryEntrySchema.safeParse({
+          name: typeof raw.name === "string" ? raw.name.trim().slice(0, 120) : raw.name,
+          ...(typeof raw.description === "string" && raw.description.trim() !== "" ? { description: raw.description.trim().slice(0, 500) } : {}),
+        });
+        if (parsed.success) found[list].push(parsed.data);
+      }
+    }
+    return found;
   }
 
   /** Look again, or reuse a look from moments ago. Two callers at once share one. */

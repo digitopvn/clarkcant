@@ -13,6 +13,7 @@ import { fillMessage } from "../i18n/fill-message.ts";
 import { useT } from "../i18n/locale-context.tsx";
 import { InlineStatus } from "./controls/primitives.tsx";
 import type { PreferencesHandle } from "./controls/use-preferences.ts";
+import { refusalReason } from "../node-view-refusal.ts";
 
 /**
  * The maps' tile provider, in host-owned Settings.
@@ -33,7 +34,7 @@ function storedPolicy(prefs: PreferencesHandle): MapTileProvider | null {
 }
 
 function message(cause: unknown): string {
-  return cause instanceof Error ? cause.message : String(cause);
+  return refusalReason(cause);
 }
 
 export function MapTilesSettings({ client, prefs }: { client: GatewayClient; prefs: PreferencesHandle }): ReactElement {

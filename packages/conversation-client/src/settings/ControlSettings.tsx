@@ -14,6 +14,7 @@ import {
 import { InlineStatus, SegmentedControl, SettingsRow, ToggleSwitch } from "./controls/primitives.tsx";
 import type { PreferencesHandle } from "./controls/use-preferences.ts";
 import { CommandIsolationSettings } from "./CommandIsolationSettings.tsx";
+import { UnsavedNote } from "./controls/unsaved-note.tsx";
 import { SavedPermissionsSettings } from "./SavedPermissionsSettings.tsx";
 import { CodingAgentCopies } from "./CodingAgentCopies.tsx";
 import { CodingAgentSettings } from "./CodingAgentSettings.tsx";
@@ -183,6 +184,8 @@ function ExecutionPolicySettings({
   const [settings, setSettings] = useState<AutonomySettings | undefined>(undefined);
   // What the node holds, as last read: leaving "Deny everything" is only asked for when the person was shown it.
   const storedPolicy = useRef<ExecutionPolicy | undefined>(undefined);
+  /** The whole of what the node holds, to say whether anything here is still unsaved. */
+  const [stored, setStored] = useState<AutonomySettings | undefined>(undefined);
   const [narrowing, setNarrowing] = useState<{ id: string; description: string }[]>([]);
   const [status, setStatus] = useState("");
   const [pending, setPending] = useState(false);
@@ -196,6 +199,7 @@ function ExecutionPolicySettings({
         if (!live) return;
         storedPolicy.current = answer.settings.executionPolicy;
         setSettings(answer.settings);
+        setStored(answer.settings);
         setNarrowing(answer.narrowing);
       })
       .catch(() => {
@@ -225,7 +229,12 @@ function ExecutionPolicySettings({
     );
   }
 
-  const update = (patch: Partial<AutonomySettings>): void => setSettings({ ...settings, ...patch });
+  const update = (patch: Partial<AutonomySettings>): void => {
+    // "Saved" spoke of what was there before this edit.
+    setStatus("");
+    setSettings({ ...settings, ...patch });
+  };
+  const unsaved = stored !== undefined && JSON.stringify(settings) !== JSON.stringify(stored);
   const toggleClass = (guardClass: GuardClass): void =>
     update({
       guardedClasses: settings.guardedClasses.includes(guardClass)
@@ -241,6 +250,7 @@ function ExecutionPolicySettings({
       .then((answer) => {
         storedPolicy.current = answer.settings.executionPolicy;
         setSettings(answer.settings);
+        setStored(answer.settings);
         setStatus(t("settings.control.saved"));
         onPolicyChange?.();
       })
@@ -346,6 +356,7 @@ function ExecutionPolicySettings({
           {t("settings.control.save")}
         </button>
       </div>
+      <UnsavedNote unsaved={unsaved && !pending} />
       {status === "" ? null : <p className="cc-panel-note">{status}</p>}
     </section>
   );

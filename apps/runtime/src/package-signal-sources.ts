@@ -32,8 +32,9 @@ export function packageSignalConsumer(packageId: string, facetId: string): strin
 }
 
 /** `folder` names a local package: every folder install records the same source, so the folder itself is its identity. */
-function secretName(pkg: InstalledPackageView, folder: string | undefined, packageId: string, facetId: string): string {
-  const bound = payloadDigest({ packageId, facetId, from: pkg.fetchedFrom ?? null, folder: folder ?? null } as unknown as JsonValue);
+function secretName(pkg: InstalledPackageView, folder: string | undefined, packageId: string, facetId: string, sentTo?: string): string {
+  // A key the node sends out is bound to where it is sent, so an update that moves the address asks for it again.
+  const bound = payloadDigest({ packageId, facetId, from: pkg.fetchedFrom ?? null, folder: folder ?? null, ...(sentTo === undefined ? {} : { sentTo }) } as unknown as JsonValue);
   return `signal_${facetId}_${bound.replace(/^sha256:/, "").slice(0, 12)}_secret`;
 }
 
@@ -86,7 +87,8 @@ function readSources(deps: PackageSignalDeps): PackageSignalSource[] {
         installedPackageId: pkg.packageId,
         facetId,
         document,
-        secretName: secretName(pkg, listed.source.kind === "local" ? listed.source.path : undefined, listed.packageId, facetId),
+        secretName: secretName(pkg, listed.source.kind === "local" ? listed.source.path : undefined, listed.packageId, facetId,
+          document.poll === undefined ? undefined : new URL(document.poll.url).origin),
         consumer: packageSignalConsumer(listed.packageId, facetId),
         topicPrefix: declaredTopicPrefix(listed.packageId, facetId),
       });

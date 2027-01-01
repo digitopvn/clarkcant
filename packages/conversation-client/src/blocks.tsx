@@ -31,6 +31,8 @@ import {
   taskSummaryCardSchema,
   taskSummaryPhase,
   standingOffer,
+  type SkillRevisionAnswer,
+  type SkillRevisionRequest,
   type ImprovementsResponse,
 } from "@clarkcant/contracts";
 
@@ -648,6 +650,11 @@ export interface BlockActions extends ModelPickerPort {
   readImprovements?: () => Promise<ImprovementsResponse>;
   /** Asks for one of those findings to be worked on, as the person's own `/improvements work <id>`. */
   onStartImprovement?: (hypothesisId: string) => void;
+  /** The person-only `POST /skill-revisions`, for the editor a `/skills edit` card draws. */
+  onSkillRevision?: (request: SkillRevisionRequest) => Promise<SkillRevisionAnswer>;
+  /** Stops showing a finding, or shows the dismissed ones again, as the person's own `/improvements` commands. */
+  onDismissImprovement?: (hypothesisId: string) => void;
+  onRestoreImprovements?: () => void;
   websitePreview?: WebsitePreviewActions;
   /** Opens Settings where a model is added or its key replaced. Absent, a card that needs one only says so. */
   onOpenModelSettings?: () => void;
@@ -1328,9 +1335,12 @@ function commandOf(payload: string): string | undefined {
 }
 
 /** The one thing a host operation other than a command acts on, and what the card calls it. */
-function namedOperation(payload: string): { exactly: string; label: "blocks.approval.addressLabel" | "blocks.approval.searchLabel" } | undefined {
+function namedOperation(payload: string): { exactly: string; label: "blocks.approval.addressLabel" | "blocks.approval.searchLabel" | "blocks.approval.messageLabel" | "blocks.approval.publishLabel" } | undefined {
   try {
-    const { kind, address, query } = JSON.parse(payload) as { kind?: unknown; address?: unknown; query?: unknown };
+    const { kind, address, query, text, target } = JSON.parse(payload) as
+      { kind?: unknown; address?: unknown; query?: unknown; text?: unknown; target?: unknown };
+    if (kind === "channel-delivery" && typeof text === "string") return { exactly: text, label: "blocks.approval.messageLabel" };
+    if (kind === "core-publish" && typeof target === "string") return { exactly: target, label: "blocks.approval.publishLabel" };
     if (kind === "open-homepage" && typeof address === "string") return { exactly: address, label: "blocks.approval.addressLabel" };
     if (kind === "search-machine" && typeof query === "string") return { exactly: query, label: "blocks.approval.searchLabel" };
     return undefined;

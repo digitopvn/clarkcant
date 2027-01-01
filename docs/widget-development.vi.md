@@ -523,7 +523,7 @@ Không assume viewport height.
 
 Không bắt parent page scroll ngang. Horizontal scrolling chỉ được dùng bên trong vùng dữ liệu mà reflow sẽ làm mất ý nghĩa, ví dụ table/diff.
 
-Widget resize gửi **request** qua host, không tự resize Electron window.
+Widget resize gửi **request** qua host; widget không bao giờ tự resize cửa sổ nào. Trong hội thoại, host đặt kích thước frame. Trong cửa sổ widget đã tách trên desktop, host còn chỉnh chiều cao cửa sổ theo nội dung, từ 320 px đến vùng làm việc của màn hình; khi người dùng đã tự chỉnh kích thước, cửa sổ giữ nguyên như vậy. Trình quản lý cửa sổ tự sắp xếp (bố cục tiling) có thể giữ nguyên kích thước, khi đó widget cuộn.
 
 ---
 

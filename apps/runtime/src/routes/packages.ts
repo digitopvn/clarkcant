@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 
-import { PERSON_ONLY_REFUSAL, machineSurfaceOf, nowInstant, unloadedFacetKinds } from "@clarkcant/contracts";
+import { PERSON_ONLY_REFUSAL, consentScopeSchema, machineSurfaceOf, nowInstant, unloadedFacetKinds } from "@clarkcant/contracts";
 import {
   INSTALL_VERIFICATION,
   activeGeneration,
@@ -32,6 +32,7 @@ import {
   packageInstallDepsOf,
   type GapAsk,
 } from "../application/package-install.ts";
+import { standingReachConsents, takeBackReachConsent } from "../reach-consents.ts";
 import { decideInstallApproval, isInstallApproval, type InstallApprovalDecisionOutcome } from "../application/install-approval.ts";
 import { changePackageAndConnection } from "../application/package-change.ts";
 import { turnOffPackageInstructions } from "../application/package-instructions.ts";
@@ -399,6 +400,28 @@ export async function handlePackageRoutes(deps: PackageRouteDeps): Promise<Gatew
   }
 
   /*
+   * GET /packages/consents, POST /packages/consents/:id/revoke
+   *
+   * The yeses that outlast one question. Listing changes nothing, and taking one back only narrows.
+   */
+  if (request.method === "GET" && segments.length === 2 && segments[0] === "packages" && segments[1] === "consents") {
+    return json(200, {
+      consents: standingReachConsents(runtime.db, runtime.identity.nodeId).map((kept) => ({
+        consentId: kept.consentId,
+        packageId: kept.packageId,
+        version: kept.version,
+        scope: kept.consent.scope,
+        grantedAt: kept.grantedAt,
+      })),
+    });
+  }
+  if (request.method === "POST" && segments.length === 4 && segments[0] === "packages" && segments[1] === "consents" && segments[3] === "revoke") {
+    return takeBackReachConsent(runtime.db, runtime.identity.nodeId, segments[2] ?? "")
+      ? json(200, { revoked: true })
+      : fail(404, "NOT_FOUND", "no standing permission has that id");
+  }
+
+  /*
    * GET /packages/approvals
    *
    * The capability questions an install left open, for the host's own Settings to put to the person. Read here and
@@ -442,16 +465,23 @@ export async function handlePackageRoutes(deps: PackageRouteDeps): Promise<Gatew
      * route, told apart by the record `installPackage` wrote when it asked (`isInstallApproval`).
      */
     if (isInstallApproval({ runtime }, approvalId)) {
+      const candidateId = typeof parsed.value.candidateId === "string" ? parsed.value.candidateId : undefined;
+      const scope = consentScopeSchema.optional().safeParse(parsed.value.scope);
+      if (!scope.success) return fail(400, "INVALID_SCHEMA", "scope must be once, task or standing");
       const answered = await decideInstallApproval(packageInstallDepsOf(services), {
         approvalId,
         decision,
         decidingPrincipal,
         seenOperationDigest: digest,
+        ...(candidateId === undefined ? {} : { candidateId }),
+        ...(scope.data === undefined ? {} : { scope: scope.data }),
       });
       // Only the call that settled the question carries the conversation on: a replay or a second press does not.
       const asked = findInstallApprovalRequest(runtime.db, runtime.identity.nodeId, approvalId);
       if (asked?.gap !== undefined && answered.settled === true) {
-        deps.gapAnswered?.({ approvalId, packageId: asked.packageId, gap: asked.gap, answer: answered });
+        // The package the yes was for, which may be an alternative to the one asked about first.
+        const packageId = answered.ok ? answered.packageId : asked.packageId;
+        deps.gapAnswered?.({ approvalId, packageId, gap: asked.gap, answer: answered });
       }
       if (!answered.ok) return fail(answered.status, answered.code, answered.message);
       if (answered.decision === "denied") {

@@ -273,9 +273,10 @@ mục dữ liệu.
   bằng mã không thêm được thiết bị khác; ở đó, và trên máy chủ không có màn hình, hãy dùng lệnh.
 - Nếu mã bị từ chối vì đã được dùng mà không phải bạn dùng, hãy chạy `clarkcant web revoke --all`.
 - Trình duyệt đã đăng nhập làm được những gì bạn làm được trong Clark, kể cả terminal và lệnh, nên đọc được mọi tệp mà tài
-  khoản chạy node đọc được. Đăng xuất nó không lấy lại được những gì nó đã đọc. Nếu từng có người lạ đăng nhập, hãy dừng
-  node, thay giá trị `localToken` trong `<data-dir>/identity.json` bằng một chuỗi ngẫu nhiên dài khác, khởi động lại rồi
-  ghép đôi lại các máy khác của bạn. Sau đó thay cả những khoá khác được giữ trên máy đó.
+  khoản chạy node đọc được. Đăng xuất nó không lấy lại được những gì nó đã đọc. Nếu từng có người lạ đăng nhập, hãy ngừng
+  ghép đôi với các máy khác, dừng node, thay giá trị `localToken` trong `<data-dir>/identity.json` bằng một chuỗi ngẫu
+  nhiên dài khác và xoá mục `privateKey` cùng dấu phẩy để tệp vẫn là JSON hợp lệ (khoá thiết bị, node sẽ tạo khoá mới thay thế), khởi động lại rồi ghép đôi lại
+  các máy khác của bạn. Sau đó thay cả những khoá khác được giữ trên máy đó.
 - Ở địa chỉ `http://`, trình duyệt gửi phiên đăng nhập tới mọi web server dưới cùng tên máy, bất kể cổng nào. Trong trình
   duyệt đó, đừng mở phần mềm bạn không tin ở cùng `localhost`, `127.0.0.1` hay địa chỉ của máy chủ.
 
@@ -520,7 +521,8 @@ Muốn thử bản beta trên dữ liệu của bạn, hoặc khi dùng Docker, 
 
 ## Sao lưu và khôi phục
 
-Một node chính là thư mục dữ liệu của nó: `identity.json` (đây là node nào, và token của chủ máy), `node.sqlite` (cuộc trò
+Một node chính là thư mục dữ liệu của nó: `identity.json` (đây là node nào, token của chủ máy và nửa riêng của
+khoá thiết bị), `node.sqlite` (cuộc trò
 chuyện, công việc, cài đặt, các khoá bạn đưa cho Clark trong ứng dụng), `blobs` (tệp bạn đã gửi), `sessions` và `locks` (các phụ thuộc đã ghim của gói đã
 cài). Bản sao lưu chứa những thứ này ở dạng đọc được, nên hãy giữ riêng cho mình. Các thư mục dự án mà Clark làm việc không nằm trong đó.
 
