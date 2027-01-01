@@ -1,0 +1,25 @@
+{
+  "protocol": "clark.realtime",
+  "version": 1,
+  "files": {
+    "schema.json": "0e55012b8a2c41ac83fa313a31ce1946c6f45d651f42c4be45184098a80ea6ee",
+    "rules.json": "6ca5b3f45f864dc0a1fba662d1fde8d0e9e9fd24134e5d40d4fe97b566541e7a",
+    "scenarios/authority.json": "b6e6534eeebf9c4e337e8d54bae8753bb58aeb5b0d56a1735b8735e0630213b4",
+    "scenarios/bounds-backpressure.json": "cc7d65bd0c32ac5c3e949bcc229b455a4aab6487439bd3af1c0644d0e47ecc78",
+    "scenarios/budget-exceeded.json": "6591a469011ed11cb0f903d1c1ccfb73e59a8689c24e8240ac0a4d1b240fda0d",
+    "scenarios/cancel-vs-barge-in.json": "8e3d6336a26b6611c6ef7c55f31319f2987bc157dd1949f53dfb803a62adc9cb",
+    "scenarios/capability-gating.json": "045e62fd4e929baa0eeb3ef256ea970ac73c2c65a9cb1f9f9c660bfec76f66b0",
+    "scenarios/expired.json": "a9d11100e0ef72b0711234f09977d815f3791a8524a5b2325855c7c5d90f13f5",
+    "scenarios/lost-ack-unknown-effect.json": "88a79209e6c41ec8abc550635a5c37af09d3e0aec527c3a80cb39922a72f6bdd",
+    "scenarios/malformed.json": "8cdfa581f07c1cef8d62ca6bde195d365b74295c22e9c22542a4b17c739b5693",
+    "scenarios/media-consent.json": "6200f05a5ab392adf028401565b767efbbe1a794c0e953a75486abcb5d9a3f25",
+    "scenarios/negotiation.json": "c28f6511148bed6b6c53852e2eb067aa53dcacd3ba794e7f9a12f63f83bf33d7",
+    "scenarios/out-of-order-fragments.json": "226fad2f56ea60bbea7e2b048600727d7f9a717e4e1ecf6e9c9a71af51f4725b",
+    "scenarios/reconnect-goaway.json": "d2363fa8901f3ec44e6d8b0618ca7a8a1772a65d0669c768bfc9a06241f98c77",
+    "scenarios/revoked.json": "590ea24c3a88fc745304aa4704da54654c6cb39a367dcad110588bf52c8c5cf3",
+    "scenarios/roundtrip.json": "95aa11491200170e0da45478e74ce9ab8481533b49d5d0466431408ba2ee740f",
+    "scenarios/stale-context.json": "1ad548d504bfceb0beb51adde8341b3a724ade0f1adce7c4db345f1134ef6c31",
+    "scenarios/tool-timeout.json": "879adf16a738844b319a77e48728a733b77da4a10ed0ba84c6ef3178a907e06f",
+    "scenarios/unsupported-capability.json": "a24c6586c42809d084c8fdaeb0df802e51798c31b82c499051074a265bd37de2"
+  }
+}

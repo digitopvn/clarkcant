@@ -1,0 +1,99 @@
+{
+  "version": 1,
+  "limits": {
+    "frameBytes": 16384,
+    "mediaBytes": 65536,
+    "contextItems": 16,
+    "contextBytes": 4096,
+    "pendingToolCalls": 8,
+    "rememberedEvents": 1024
+  },
+  "sources": {
+    "session.open": [
+      "host",
+      "client"
+    ],
+    "session.ready": [
+      "provider",
+      "host"
+    ],
+    "session.goaway": [
+      "provider",
+      "host"
+    ],
+    "session.resumed": [
+      "host"
+    ],
+    "session.closed": [
+      "host",
+      "client"
+    ],
+    "media.consent": [
+      "client"
+    ],
+    "audio.chunk": [
+      "client",
+      "provider"
+    ],
+    "video.frame": [
+      "client"
+    ],
+    "transcript.fragment": [
+      "provider"
+    ],
+    "context.update": [
+      "host"
+    ],
+    "context.ack": [
+      "provider"
+    ],
+    "tool.request": [
+      "provider"
+    ],
+    "tool.result": [
+      "host"
+    ],
+    "tool.cancel": [
+      "host",
+      "provider"
+    ],
+    "task.progress": [
+      "host"
+    ],
+    "task.result": [
+      "host"
+    ],
+    "approval.request": [
+      "host"
+    ],
+    "approval.decision": [
+      "host"
+    ],
+    "playback.interrupted": [
+      "provider",
+      "client",
+      "host"
+    ],
+    "usage": [
+      "provider"
+    ],
+    "error": [
+      "host",
+      "provider"
+    ]
+  },
+  "requires": {
+    "audio.chunk": "audio",
+    "video.frame": "video",
+    "transcript.fragment": "transcript",
+    "context.update": "context",
+    "context.ack": "context",
+    "tool.request": "tools",
+    "tool.result": "tools",
+    "tool.cancel": "tools",
+    "task.progress": "tasks",
+    "task.result": "tasks",
+    "approval.request": "approval",
+    "approval.decision": "approval"
+  }
+}

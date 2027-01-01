@@ -1,0 +1,171 @@
+{
+  "name": "stale-context",
+  "description": "Older revisions and older acks change nothing; a call from old context is refused.",
+  "frames": [
+    {
+      "frame": {
+        "protocol": "clark.realtime",
+        "version": 1,
+        "sessionId": "s1",
+        "eventId": "e1",
+        "seq": 1,
+        "source": "host",
+        "type": "session.open",
+        "payload": {
+          "versions": [
+            1
+          ],
+          "capabilities": [
+            "audio",
+            "video",
+            "transcript",
+            "context",
+            "tools",
+            "tasks",
+            "approval"
+          ]
+        }
+      },
+      "expect": "accepted"
+    },
+    {
+      "frame": {
+        "protocol": "clark.realtime",
+        "version": 1,
+        "sessionId": "s1",
+        "eventId": "e2",
+        "seq": 1,
+        "source": "provider",
+        "type": "session.ready",
+        "payload": {
+          "version": 1,
+          "capabilities": [
+            "audio",
+            "video",
+            "transcript",
+            "context",
+            "tools",
+            "tasks",
+            "approval"
+          ]
+        }
+      },
+      "expect": "accepted"
+    },
+    {
+      "frame": {
+        "protocol": "clark.realtime",
+        "version": 1,
+        "sessionId": "s1",
+        "eventId": "e3",
+        "seq": 2,
+        "source": "host",
+        "type": "context.update",
+        "payload": {
+          "revision": 2,
+          "ttlMs": 10000,
+          "items": [
+            {
+              "key": "conversation",
+              "source": "host",
+              "scope": "conversation",
+              "priority": 90,
+              "data": {
+                "id": "conv_demo"
+              }
+            }
+          ]
+        }
+      },
+      "expect": "accepted"
+    },
+    {
+      "frame": {
+        "protocol": "clark.realtime",
+        "version": 1,
+        "sessionId": "s1",
+        "eventId": "e4",
+        "seq": 3,
+        "source": "host",
+        "type": "context.update",
+        "payload": {
+          "revision": 1,
+          "ttlMs": 10000,
+          "items": []
+        }
+      },
+      "expect": "stale"
+    },
+    {
+      "frame": {
+        "protocol": "clark.realtime",
+        "version": 1,
+        "sessionId": "s1",
+        "eventId": "e5",
+        "seq": 2,
+        "source": "provider",
+        "type": "context.ack",
+        "payload": {
+          "revision": 1
+        }
+      },
+      "expect": "stale"
+    },
+    {
+      "frame": {
+        "protocol": "clark.realtime",
+        "version": 1,
+        "sessionId": "s1",
+        "eventId": "e6",
+        "seq": 3,
+        "source": "provider",
+        "type": "tool.request",
+        "payload": {
+          "callId": "c1",
+          "name": "get_task_status",
+          "arguments": {},
+          "contextRevision": 1
+        }
+      },
+      "expect": "stale_context"
+    },
+    {
+      "frame": {
+        "protocol": "clark.realtime",
+        "version": 1,
+        "sessionId": "s1",
+        "eventId": "e7",
+        "seq": 4,
+        "source": "host",
+        "type": "task.progress",
+        "payload": {
+          "taskId": "t1",
+          "revision": 3,
+          "state": "running"
+        }
+      },
+      "expect": "accepted"
+    },
+    {
+      "frame": {
+        "protocol": "clark.realtime",
+        "version": 1,
+        "sessionId": "s1",
+        "eventId": "e8",
+        "seq": 5,
+        "source": "host",
+        "type": "task.progress",
+        "payload": {
+          "taskId": "t1",
+          "revision": 2,
+          "state": "queued"
+        }
+      },
+      "expect": "stale"
+    }
+  ],
+  "final": {
+    "contextRevision": 2,
+    "appliedContextRevision": 0
+  }
+}
