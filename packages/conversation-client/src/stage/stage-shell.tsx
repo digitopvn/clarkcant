@@ -89,7 +89,7 @@ function orbDiameter(chatOpen: boolean, hero: boolean): number {
   if (chatOpen) return 104;
   if (typeof window === "undefined") return 240;
   const { innerWidth: width, innerHeight: height } = window;
-  const [largest, ofHeight, ofWidth] = width < 600 ? [176, 0.22, 0.45] : hero ? [240, 0.27, 0.5] : [260, 0.29, 0.42];
+  const [largest, ofHeight, ofWidth] = width < 600 ? [176, hero ? 0.18 : 0.22, 0.45] : hero ? [240, 0.27, 0.5] : [260, 0.29, 0.42];
   return Math.round(Math.max(112, Math.min(largest, height * ofHeight, width * ofWidth)));
 }
 

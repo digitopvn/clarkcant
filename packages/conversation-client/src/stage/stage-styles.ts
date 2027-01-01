@@ -93,7 +93,9 @@ ${S} .cc-onstage-hearing {
 ${S} .cc-onstage-result { min-width: 0; text-align: start; border-radius: 22px; }
 ${S} .cc-onstage-result:focus { outline: none; }
 ${S} .cc-onstage-result:focus-visible { outline: 2px solid var(--cc-focus); outline-offset: 3px; }
-${S} :is(.cc-onstage-result, .cc-assistant-body) > .cc-card { border-radius: 22px; box-shadow: var(--cc-stage-shadow); margin: 0; }
+${S} :is(.cc-onstage-result, .cc-assistant-body) > .cc-card { border-radius: 22px; margin: 0; }
+/* The host's own cards keep their plain surface: the stage's lift is mixed from the theme's colours (styles/cards.ts). */
+${S} :is(.cc-onstage-result, .cc-assistant-body) > .cc-card:not([data-owner="host"]) { box-shadow: var(--cc-stage-shadow); }
 ${S} .cc-onstage-result .cc-row { animation: none; }
 ${S} .cc-onstage-result .cc-assistant > .cc-avatar { display: none; }
 /* A card beside the Orb is narrow: a long line of a change wraps in it rather than running out of sight. */
@@ -269,6 +271,9 @@ ${OPEN} .cc-row[data-role="user"] .cc-bubble {
   border-radius: 18px 18px 6px 18px; background: var(--cc-stage-highlight); border: 1px solid var(--cc-border);
 }
 ${OPEN} .cc-composer-glow { display: none; }
+/* The drawer is narrow: the model notice stacks, as it does beside an open canvas, instead of a word per line. */
+${OPEN} .cc-setup-card { flex-wrap: wrap; }
+${OPEN} .cc-setup-card > .cc-setting-text { flex-basis: 100%; }
 ${OPEN} .cc-composer-shell { border-radius: 18px; }
 ${OPEN} .cc-composer {
   flex-wrap: wrap; row-gap: 4px; border-radius: 18px; padding: 8px 10px; background: var(--cc-stage-surface);
@@ -335,6 +340,12 @@ ${S} .cc-onstage-ref-mark {
 .cc-onstage-headline-detail { margin-top: 6px; line-height: 1.5; color: var(--cc-text-muted); }
 @media (max-width: 899.98px) {
   ${OPEN} .cc-onstage-top { display: none; }
+}
+/* The start screen's suggestions have to clear the command bar, so a phone or a short window spends nothing above the Orb. */
+@media (max-width: 599px), (max-height: 759px) {
+  ${CLOSED}[data-view="hero"] .cc-onstage-top { padding-top: 8px; }
+  ${CLOSED}[data-view="hero"] .cc-onstage-core { margin-top: 0; }
+  ${CLOSED}[data-view="hero"] .cc-onstage-status:empty { min-height: 0; }
 }
 @media (max-width: 599px) {
   ${S} .cc-onstage-model, ${S} .cc-onstage-chat kbd { display: none; }
