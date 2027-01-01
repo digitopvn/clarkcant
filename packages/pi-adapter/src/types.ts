@@ -281,6 +281,12 @@ export interface PiSkill {
 }
 
 /** A skill's instructions, or why the version a message named cannot be read any more. */
+/** A skill a session loaded, and the file it was read from. */
+export interface PiSkillLoad {
+  name: string;
+  path: string;
+}
+
 export type PiSkillBody =
   | { readonly ok: true; readonly name: string; readonly body: string }
   | { readonly ok: false; readonly reason: "missing" | "changed" };
@@ -394,6 +400,15 @@ export interface PiAdapter {
    * Frontmatter is removed: it describes the skill for a listing, and the model is given the listing's words already.
    */
   skillBody(name: string, revision: string): Promise<PiSkillBody>;
+
+  /** The text of the skill's own file, whatever copy of it is served (`skillFile`). Absent when pi has no such skill. */
+  skillSource(name: string): Promise<string | undefined>;
+
+  /** Whether a load of a skill would now read another file than the one this session listed. */
+  skillsOutdated(sessionId: string): boolean;
+
+  /** The skills this session loaded since the last call, by `/skill:` or by reading the file. */
+  takeSkillLoads(sessionId: string): PiSkillLoad[];
 
   createWorkerSession(brief: WorkerBrief): Promise<WorkerSessionHandle>;
 

@@ -1,9 +1,14 @@
+import { readFileSync } from "node:fs";
+
 import {
   AGENT_SHELL_VARIABLE,
   type CapabilityGraphResponse,
   MACHINE_SURFACE_HEADER,
   type ImprovementsResponse,
   type InboxResponse,
+  type SkillRevisionAnswer,
+  type SkillStatus,
+  type SkillStatusList,
   type MessageBlock,
   isHostWrittenMessage,
   messageBlocksAsText,
@@ -197,6 +202,91 @@ export async function improvementsCommand(context: CommandContext): Promise<numb
     answer.hypotheses.length === 0
       ? `Nothing has recurred often enough in the last ${String(answer.windowDays)} days to suggest a change.`
       : answer.hypotheses.map((hypothesis) => `${hypothesis.finding}\n  ${hypothesis.proposedChange}`).join("\n"),
+  );
+  return 0;
+}
+
+const SKILLS_ARE_YOURS = "changing which version of a skill is used is the person's: run this from your own terminal";
+
+/** `clarkcant skills`: the skills kept under versions, and the person's actions on them. */
+export async function skillsCommand(context: CommandContext): Promise<number> {
+  const { rest, flags, env } = context;
+  const [verb, skillName, argument] = rest;
+  const describe = (skill: SkillStatus): string =>
+    [
+      `${skill.skillName}  using ${skill.activeRevisionId.slice(0, 12)} (${skill.activeReason})${skill.setAside ? "  [file changed: the file itself is used]" : ""}`,
+      ...(skill.canary === undefined ? [] : [`  on trial ${skill.canary.revisionId.slice(0, 12)}: ${skill.canary.state}, ${String(skill.canary.outcomes)} use(s)`]),
+      ...(skill.regressedRevisionId === undefined ? [] : [`  failed and undone: ${skill.regressedRevisionId.slice(0, 12)}`]),
+      ...(skill.evaluationSpend.tokens === 0 ? [] : [`  evaluations used ${String(skill.evaluationSpend.tokens)} tokens ($${skill.evaluationSpend.costUsd.toFixed(4)})`]),
+      ...skill.candidates.map((candidate) => {
+        const added = [...candidate.addedReach.tools, ...candidate.addedReach.networkHosts, ...candidate.addedReach.paths];
+        return `  candidate ${candidate.revisionId}: ${candidate.ready ? "ready" : (candidate.code ?? "not ready")}${added.length === 0 ? "" : `; also reaches ${added.join(", ")}`}`;
+      }),
+    ].join("\n");
+
+  if (verb === undefined || verb === "list") {
+    const listed = context.expectOk(await context.call("GET", "/skill-revisions")) as SkillStatusList;
+    context.print(listed, () => (listed.skills.length === 0 ? "No skill is kept under versions yet." : listed.skills.map(describe).join("\n")));
+    return 0;
+  }
+  if ((env[AGENT_SHELL_VARIABLE] ?? "") !== "" || context.markedAncestor()) context.refuse(SKILLS_ARE_YOURS);
+  if (skillName === undefined) context.refuse(`skills ${verb} needs a skill name`);
+  const needs = (what: string): string => argument ?? context.refuse(`skills ${verb} needs ${what}`);
+  const fileText = (path: string): string => {
+    try {
+      return readFileSync(path, "utf8");
+    } catch {
+      return context.refuse(`${path} could not be read`);
+    }
+  };
+
+  let body: Record<string, unknown>;
+  switch (verb) {
+    case "track":
+      body = { action: "track", skillName };
+      break;
+    case "propose":
+      body = { action: "propose", skillName, content: fileText(needs("the file with the new text")) };
+      break;
+    case "evaluate": {
+      const [, , , suitePath] = rest;
+      if (suitePath === undefined) context.refuse("skills evaluate needs <name> <revision> <suite.json>");
+      let suite: unknown;
+      try {
+        suite = JSON.parse(fileText(suitePath));
+      } catch {
+        context.refuse(`${suitePath} is not JSON`);
+      }
+      body = { action: "evaluate", skillName, revisionId: needs("the revision"), suite };
+      break;
+    }
+    case "try":
+    case "promote": {
+      const revisionId = needs("the revision");
+      // Consent is to what the node says this revision adds, printed by `clarkcant skills`, and only when asked for.
+      let consentedReach;
+      if (flags.has("allow-new-reach")) {
+        const listed = context.expectOk(await context.call("GET", "/skill-revisions")) as SkillStatusList;
+        consentedReach = listed.skills.find((skill) => skill.skillName === skillName)?.candidates.find((entry) => entry.revisionId === revisionId)?.addedReach;
+      }
+      body = { action: verb, skillName, revisionId, ...(consentedReach === undefined ? {} : { consentedReach }) };
+      break;
+    }
+    case "stop-trial":
+    case "rollback":
+    case "report-failure":
+      body = { action: verb, skillName };
+      break;
+    default:
+      return context.refuse("skills takes list, track, propose, evaluate, try, promote, stop-trial, rollback or report-failure");
+  }
+  const answer = context.expectOk(await context.call("POST", "/skill-revisions", body)) as SkillRevisionAnswer;
+  context.print(answer, () =>
+    [
+      ...(answer.verdict === undefined ? [] : [`Evaluation: ${answer.verdict}`]),
+      ...(answer.revisionId === undefined ? [] : [`Revision: ${answer.revisionId}`]),
+      describe(answer.skill),
+    ].join("\n"),
   );
   return 0;
 }

@@ -7,6 +7,7 @@ import { stopDashboardReview } from "../dashboard-review.ts";
 import { stopRunningCommands } from "../run-command.ts";
 import { nodeWork } from "../work-supervisor.ts";
 import { cancelAllActionRuns } from "./action-runs.ts";
+import { stopSkillEvaluations } from "../skill-revisions.ts";
 
 /**
  * The emergency stop.
@@ -101,6 +102,7 @@ export async function performEmergencyStop(deps: EmergencyStopDeps): Promise<Eme
   // The supervisor first: it owns the queue, and a queued request left behind would start the moment a place freed.
   let background = (deps.work ?? nodeWork()).cancelBackground(shutdown ? "shutdown" : "stopped");
   if (deps.memoryLearning?.stop()) background += 1;
+  background += stopSkillEvaluations(deps.db);
   const jobs = (deps.work ?? nodeWork()).cancelKind?.("job") ?? 0;
   const control = deps.turnControl;
   let turns = 0;

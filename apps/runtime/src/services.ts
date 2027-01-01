@@ -76,6 +76,8 @@ import { resolveCorrectionAndOffer } from "./heard-name-offer.ts";
 import { resolveLocalProject } from "./local-project-turn.ts";
 import type { MemoryLearning } from "./memory-learning.ts";
 import { forgetTakenBack } from "./memory.ts";
+import type { MemoryReader } from "./memory-reader.ts";
+import { skillFileFor } from "./skill-revisions.ts";
 import { type ProjectSessionStarter, createProjectSessionStarter } from "./project-session.ts";
 import { loadProjectWorkPack as loadPack, type PackLoadResult } from "./pack-load.ts";
 import {
@@ -220,6 +222,9 @@ export interface NodeServices {
   piSettings?: () => Promise<readonly { readonly key: string; readonly value: string }[]>;
   /** The skills pi offers on this node, for the composer's slash. Absent on a node with no model. */
   skills?: SkillCatalog;
+
+  /** The node's own model for a one-off text answer, which a skill evaluation runs its cases with. */
+  skillModel?: MemoryReader;
 
   /**
    * The words a scripted voice provider will say, when this node is running one.
@@ -805,6 +810,7 @@ export function bootNodeServices(options: RuntimeOptions): NodeServices {
       : { model: { provider: options.model.provider, id: options.model.id } }),
     ...(process.env.CC_PI_AGENT_DIR === undefined ? {} : { agentDir: process.env.CC_PI_AGENT_DIR }),
     ...(options.projectSessionAdapter === undefined ? {} : { createAdapter: options.projectSessionAdapter }),
+    skillFile: (name, filePath) => skillFileFor({ runtime, conductor }, name, filePath),
     // What the session's model may be sent, read from the pool when the session starts.
     allowedDataClasses: (model) =>
       allowedDataClassesForModel(readModelPool(runtime.db, runtime.identity.ownerPrincipalId), model),

@@ -258,6 +258,8 @@ export function createWorkerCommandBroker(input: {
    * Where a command that reaches outside the node is written into the effect ledger. Absent means nothing is written,
    * which is only right for a caller with no task row to write against.
    */
+  /** A task held to less than its policy allows: why this command may not run, asked before the policy is. */
+  restrict?: (command: string, secretRef: string | undefined) => string | undefined;
   ledger?: CommandLedger;
   /** The lease this run works under. Once another run took the resource, nothing more is run for this one. */
   lease?: { deps: CoordinationDeps; resourceNodeId: string; resourceId: string; heldEpoch: number };
@@ -327,6 +329,8 @@ export function createWorkerCommandBroker(input: {
     const { reach } = reached;
 
     const policy = deps.autonomy();
+    const held = input.restrict?.(envelope.command, request.secretRef);
+    if (held !== undefined) return refuse(held);
     const question: ExecutionQuestion = {
       policy,
       action: {

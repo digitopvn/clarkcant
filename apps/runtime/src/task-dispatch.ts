@@ -59,6 +59,7 @@ import {
   ensureManagedWorktree,
   foreignOwner,
   inspectionGit,
+  managedBranchFor,
   pinnedCheckoutLocation,
   removeEmptyTaskFolder,
   removeManagedWorktree,
@@ -73,6 +74,7 @@ import { appendAuditEvent, getPeerAllowance, getPersistentIntent, getTask, liveP
 
 import { preferredAppIntentLocale } from "./app-intents.ts";
 import { fitHead } from "./card-text.ts";
+import { coreImprovementCommandRefusal } from "./core-improvement.ts";
 import { madeReadmeDraft } from "./delegated-inputs.ts";
 import { hostText } from "./host-text.ts";
 import type { BackgroundFallback } from "./model-turn.ts";
@@ -1575,6 +1577,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     /** The command this run stopped at because the person has to allow it on a machine that cannot isolate it. */
     const isolation: { stoppedAt?: UnisolatedCommand } = {};
     const waitsForPermission = (): boolean => isolation.stoppedAt !== undefined && !stopping.has(job.taskId) && !wallClockExceeded;
+    const improvement = task.origin?.kind === "interactive" ? task.origin.coreImprovement : undefined;
     const commandDeps = scheduled || edit || browsing || hostDraft || website || write.length === 0 ? undefined : deps.commandDeps?.();
     const broker =
       commandDeps === undefined
@@ -1588,6 +1591,11 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
             roots: write,
             readable: read,
             intent,
+            ...(improvement === undefined ? {} : {
+              restrict: (command: string, secretRef: string | undefined) => coreImprovementCommandRefusal(command, secretRef, {
+                branch: managedBranchFor(job.taskId), hypothesisId: improvement.hypothesisId,
+              }),
+            }),
             // The task's effect ledger: a command that reaches outside the node is written against this run.
             ledger: {
               deps: { db: deps.conductor.db, nodeId: deps.conductor.nodeId, now: at, newId: deps.conductor.newId },

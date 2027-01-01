@@ -76,3 +76,5 @@ export * from "./channel-authority.ts";
 export * from "./channel-delivery-policy.ts";
 export * from "./channel-reply-text.ts";
 export * from "./capability-waiters.ts";
+export * from "./skill-evidence.ts";
+export * from "./skill-evolution.ts";

@@ -41,6 +41,8 @@ export interface ProjectSessionStarter {
 
 export interface ProjectSessionOptions {
   /** Where transcripts are written. */
+  /** Which file each skill is read from (`skillFileFor`). */
+  skillFile?: (name: string, filePath: string) => string;
   sessionDir: string;
   /** The model this node is configured for, when it has one. */
   model?: ModelSelection;
@@ -100,6 +102,7 @@ export function createProjectSessionStarter(options: ProjectSessionOptions): Pro
           // boundary travels on the brief as `projectRoots` and the tools resolve every path against it.
           cwd,
           sessionDir: options.sessionDir,
+          ...(options.skillFile === undefined ? {} : { skillFile: options.skillFile }),
           ...(options.model === undefined ? {} : { model: options.model }),
           ...(options.agentDir === undefined ? {} : { agentDir: options.agentDir }),
           ...(options.onSessionFile === undefined ? {} : { onSessionFile: options.onSessionFile }),

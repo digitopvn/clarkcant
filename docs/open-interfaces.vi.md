@@ -272,7 +272,7 @@ Một truy vấn chỉ đọc trên những gì node đã biết, dành cho ch�
 
 ### Việc gì có thể làm tốt hơn
 
-Host tính các điểm yếu lặp lại từ bản ghi của chính nó khi được hỏi, dành cho chủ node. `/improvements` hoặc câu "xem đề xuất cải thiện" trong ô soạn tin, `clarkcant improvements` và route này trả cùng một câu trả lời. Việc đọc không lưu gì, không đổi gì và không hỏi model.
+Host tính các điểm yếu lặp lại từ bản ghi của chính nó khi được hỏi, dành cho chủ node. `/improvements` hoặc câu "xem đề xuất cải thiện" trong ô soạn tin, `clarkcant improvements` và route này trả cùng một câu trả lời. Việc đọc không lưu gì, không đổi gì và không hỏi model. Hành động theo một đề xuất là việc riêng: lệnh `/improvements work <id>` do chính chủ máy gõ tạo một task trên bản clone ClarkCant, chỉ nhằm push nhánh của nó và mở pull request nháp. Rào chắn lệnh không phải sandbox; bắt buộc phải có branch protection trên repository để chặn merge hay phát hành (xem [adaptive-substrate.vi.md](adaptive-substrate.vi.md)).
 
 | Method | Đường dẫn | Kết quả |
 |---|---|---|
@@ -2480,6 +2480,17 @@ trả lời được đọc khoan dung và mọi trường ở cấp trên cùng
 trong hai đều cần được xem xét. Phép kiểm dựa vào tên trường, nên nó bắt được lỗi thường gặp chứ không chứng minh
 rằng không còn lỗi nào.
 
+## Phiên bản kỹ năng
+
+Các kỹ năng được giữ theo phiên bản, dành cho chủ node. Chỉ người dùng được thay đổi: MCP, relay WebSocket và `clarkcant api` chỉ được đọc. `/skills`, `clarkcant skills` và route này dùng chung bản ghi.
+
+| Method | Path | Trả về |
+| --- | --- | --- |
+| GET | `/skill-revisions` | `{ skills }`: bản đang dùng, bản đang thử, bản bị hoàn lại gần nhất và các bản đề xuất kèm phạm vi mỗi bản thêm vào. |
+| POST | `/skill-revisions` | `{ action, skillName, … }` với `action` là `track`, `propose` (`content`), `evaluate` (`revisionId`, `suite`), `try` và `promote` (`revisionId`, `consentedReach`), `stop-trial`, `rollback`, `report-failure`. Trả `{ skill, revisionId?, verdict? }`, hoặc 409 kèm lý do. |
+
+Bộ ca có dạng `{ suiteId, cases: [{ caseId, input, checks: [{ kind: "includes" | "excludes", text }] }] }` với 3 đến 50 ca. `evaluate` gọi model hai lần cho mỗi ca và trả lời khi xong; dừng khẩn cấp sẽ kết thúc nó. Mỗi kỹ năng có `evaluationSpend` (`tokens`, `costUsd`).
+
 ## MCP
 
 `POST /mcp` hiện thực transport Streamable HTTP, trả lời bằng JSON trừ khi báo tiến độ (xem bên dưới) (protocol `2025-06-18`, cùng `2025-03-26` và
@@ -2652,6 +2663,7 @@ các tệp cục bộ theo một hợp đồng mở, còn `backup` và `status -
 | `clarkcant inbox` | những gì đang chờ bạn và các thông báo; approval được quyết định trong ứng dụng |
 | `clarkcant capabilities [từ khóa] [--limit n]` | những gì đang có có thể giúp với các từ đó |
 | `clarkcant improvements` | việc gì hay bị lỗi và nên đổi gì |
+| `clarkcant skills [list\|track\|propose\|evaluate\|try\|promote\|stop-trial\|rollback\|report-failure]` | phiên bản kỹ năng; thay đổi chỉ dành cho người dùng |
 | `clarkcant work [--all] [-c <id>]` / `work stop <workId>` | công việc chạy nền, hoặc dừng một việc |
 | `clarkcant answer <conversationId> <questionId> [text] [--option <id>]... [--yes \| --no]` | trả lời câu hỏi Clark đã hỏi, được ghi nhận là do chương trình trả lời. Trong shell do Clark mở, lệnh bị từ chối và không gửi gì |
 | `clarkcant stop` | dừng khẩn cấp; việc tự động và tác vụ mới chờ đến khi được cho chạy lại |

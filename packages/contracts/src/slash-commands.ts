@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { THINKING_LEVELS } from "./preferences.ts";
 import { instantSchema } from "./primitives.ts";
+import { skillReachSchema } from "./skill-evolution.ts";
 
 /**
  * The commands a person can type after `/` in the composer.
@@ -49,6 +50,8 @@ import { instantSchema } from "./primitives.ts";
  * `/improvements` lists what keeps going wrong, with how often and what might help. It only reads; nothing is changed.
  * The list is read when the card is drawn and is not stored in the message, so it never outlives its records.
  *
+ * `/skills` lists the skills kept under revisions, with buttons to try, use, undo or report a version.
+ *
  * `/capabilities <words>` lists what is already known here that could help with those words (`/capabilities`: all of
  * it), each with where it came from and whether it is ready: the same query Clark's own `find_capabilities` asks.
  *
@@ -83,6 +86,7 @@ export const SLASH_COMMANDS = [
   "improvements",
   "terminal",
   "voice",
+  "skills",
 ] as const;
 export const slashCommandSchema = z.enum(SLASH_COMMANDS);
 export type SlashCommand = z.infer<typeof slashCommandSchema>;
@@ -168,6 +172,17 @@ export const commandCardActionSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("revoke-permission"), grantId: idSchema }),
   /** Stops one piece of running or waiting work, through `POST /work/{workId}/cancel`, as the panel's Stop does. */
   z.strictObject({ kind: z.literal("stop-work"), workId: idSchema }),
+  /**
+   * One thing done to a tracked skill, through the person-only `POST /skill-revisions`. `consentedReach` is what the row
+   * said this revision adds, so the press is the person's consent to exactly that.
+   */
+  z.strictObject({
+    kind: z.literal("skill-revision"),
+    action: z.enum(["try", "promote", "stop-trial", "rollback", "report-failure"]),
+    skillName: z.string().min(1).max(200),
+    revisionId: z.string().regex(/^[0-9a-f]{64}$/u).optional(),
+    consentedReach: skillReachSchema.optional(),
+  }),
   /** Pauses, resumes or removes an automation, through `POST /automations/{intentId}/state`. */
   z.strictObject({
     kind: z.literal("set-automation"),
