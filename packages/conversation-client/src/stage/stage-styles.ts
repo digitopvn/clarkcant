@@ -232,10 +232,12 @@ ${VOICE_BAR} .cc-voice-head { order: 1; flex: none; padding: 0; }
 ${VOICE_BAR} .cc-brand { display: none; }
 ${VOICE_BAR} .cc-voice-status { max-width: 22ch; }
 ${VOICE_BAR} .cc-voice-body { order: 2; flex: 1; min-width: 0; padding: 0; overflow: hidden; }
-/* Adding files while talking sits above the bar, like a chip, and opens upwards. */
+/* Adding files while talking sits above the bar, like a chip, and opens upwards. The small bar hides the voice screen's
+   body, so the tray that stands in it is shown again here: what waits in it is said yes to without opening the screen. */
 ${VOICE_BAR} .cc-orb-tray-wrap {
+  display: flex; visibility: visible;
   position: absolute; bottom: calc(100% + 10px); left: 50%; transform: translateX(-50%); flex-direction: column-reverse;
-  width: max-content; max-width: min(40rem, calc(100vw - 32px));
+  width: max-content; max-width: min(40rem, calc(100vw - 32px)); max-height: calc(100dvh - 130px); overflow-y: auto;
 }
 ${VOICE_BAR} .cc-orb-tray-add {
   min-height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--cc-stage-line-strong);
@@ -347,6 +349,8 @@ ${S} .cc-onstage-ref-mark {
   ${OPEN} .cc-voice-scrim[data-voice-collapsed="true"] { justify-content: flex-end; }
   ${OPEN} .cc-voice-scrim[data-voice-collapsed="true"] .cc-voice { width: 384px; margin: 0 28px 28px 0; gap: 6px; }
   ${OPEN} .cc-voice-scrim[data-voice-collapsed="true"] .cc-voice-status { max-width: 10ch; }
+  /* Above that bar the tray keeps to its width, so it never reaches past the window's edge. */
+  ${OPEN} .cc-voice-scrim[data-voice-collapsed="true"] .cc-orb-tray-wrap { max-width: 100%; }
 }
 .cc-onstage-headline-main, .cc-onstage-headline-detail {
   margin: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
@@ -366,14 +370,20 @@ ${S} .cc-onstage-ref-mark {
   ${S} .cc-onstage-model, ${S} .cc-onstage-chat kbd { display: none; }
   /* The project's name is said, not drawn: the header has no room for it. */
   ${S} .cc-onstage-project { margin-inline-start: 0; }
-  ${S} .cc-onstage-project-pill { width: 40px; min-height: 40px; justify-content: center; padding: 0; }
+  ${S} .cc-onstage-project-pill { width: 44px; min-height: 40px; justify-content: center; padding: 0; }
   ${S} .cc-onstage-project-pill > :is(span, svg:last-child) { display: none; }
   ${S} .cc-onstage-popover { position: fixed; top: 60px; left: 12px; }
-  /* The header has to hold five controls: the mark, the inbox and the chat say their names to assistive tech only. */
+  /* The header is short of room: the mark, the inbox and the chat say their names to assistive tech only. */
   ${S} .cc-header > .cc-brand > span, ${S} .cc-header .cc-inbox-mark > span:not(.cc-dot) {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
   }
-  ${S} .cc-header-end { gap: 6px; }
+  /* Every control keeps a finger's width. What does not fit beside the mark takes a line of its own. */
+  ${S} .cc-header { flex-wrap: wrap; justify-content: flex-start; gap: 4px 2px; padding-inline: 8px; }
+  ${S} .cc-header-end { flex-wrap: wrap; justify-content: flex-end; gap: 2px; }
+  ${S} .cc-header > .cc-brand, ${S} .cc-header-end > :is(button, [data-stage-slot] > button), ${S} .cc-onstage-project-pill {
+    flex: none; min-width: 44px; justify-content: center;
+  }
+  ${S} .cc-onstage-project { flex: none; }
   ${S} .cc-onstage-chat { width: 44px; justify-content: center; gap: 0; padding: 0; font-size: 0; }
   ${CLOSED} .cc-onstage-kbd, ${CLOSED} .cc-onstage-divider { display: none; }
   ${CLOSED} .cc-onstage-top { grid-template-columns: 0 minmax(0, 1fr) 0; }
