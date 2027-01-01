@@ -1,4 +1,4 @@
-import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -277,5 +277,17 @@ describe("the packages the app ships, on a node", () => {
     );
     expect(await outcomes()).toEqual(all("refused"));
     expect(active(EDITOR)).toBeUndefined();
+  });
+
+  it("lists the files an install copies, so pack output and dependencies do not stop one", async () => {
+    // What a checkout that has packed or installed inside a shipped folder looks like.
+    process.env["CC_BUILTIN_PACKAGES"] = appCopy("checkout", (packageRoot) => {
+      mkdirSync(join(packageRoot(EDITOR), "dist"), { recursive: true });
+      writeFileSync(join(packageRoot(EDITOR), "dist", "x.tgz"), "packed");
+      mkdirSync(join(packageRoot(SHEET), "node_modules", "left-out"), { recursive: true });
+      writeFileSync(join(packageRoot(SHEET), "node_modules", "left-out", "index.js"), "module.exports = 1;\n");
+    });
+    expect(await outcomes()).toEqual(all("installed"));
+    expect(await outcomes()).toEqual(all("current"));
   });
 });

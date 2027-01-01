@@ -5,7 +5,7 @@ import { declaredReachIsEmpty, declaredReachOf, directoryEntrySchema, type Direc
 
 import { directoryEntryOf } from "./directory-entry-of.ts";
 import type { DirectoryIndexState, DirectoryOrigin, DirectorySourceStatus } from "./directory-index.ts";
-import { digestOfDirectory } from "./package-fetch.ts";
+import { digestOfDirectory, localPackageSkip } from "./package-fetch.ts";
 import { readPackage } from "./widget-package.ts";
 
 /**
@@ -52,11 +52,14 @@ export function beyondItsSandbox(manifest: PackageManifest): string | undefined 
   return undefined;
 }
 
-function sizeOfDirectory(root: string): number {
-  return readdirSync(root, { recursive: true, withFileTypes: true }).reduce(
-    (total, entry) => total + (entry.isFile() ? statSync(join(entry.parentPath, entry.name)).size : 0),
-    0,
-  );
+/** The bytes of the files an install copies from `root`: what `skip` leaves out is left out with everything under it. */
+function sizeOfDirectory(root: string, skip: (rel: string) => boolean, under = ""): number {
+  return readdirSync(join(root, under), { withFileTypes: true }).reduce((total, entry) => {
+    const rel = under === "" ? entry.name : `${under}/${entry.name}`;
+    if (skip(rel)) return total;
+    if (entry.isDirectory()) return total + sizeOfDirectory(root, skip, rel);
+    return total + (entry.isFile() ? statSync(join(root, rel)).size : 0);
+  }, 0);
 }
 
 function listingOf(root: string, bundled: BundledPackage): { ok: true; entry: DirectoryEntry } | { ok: false; reason: string } {
@@ -70,12 +73,14 @@ function listingOf(root: string, bundled: BundledPackage): { ok: true; entry: Di
   const beyond = beyondItsSandbox(manifest);
   if (beyond !== undefined) return refused(beyond);
   if (manifest.publisher === undefined) return refused("it names no publisher");
-  const digest = digestOfDirectory(path, { exclude: [".git"], excludeAnyCase: true, limits: DIGEST_LIMITS });
+  // The same files the install copies, so the digest listed is the digest of the copy.
+  const skip = localPackageSkip(path);
+  const digest = digestOfDirectory(path, { skip, limits: DIGEST_LIMITS });
   if (!digest.ok) return refused(digest.message);
   const entry = directoryEntryOf(manifest, {
     source: { kind: "local", path },
     publisher: manifest.publisher,
-    sizeBytes: sizeOfDirectory(path),
+    sizeBytes: sizeOfDirectory(path, skip),
     digest: digest.digest,
   });
   const parsed = directoryEntrySchema.safeParse(entry);
