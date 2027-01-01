@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { checkPullRequest, pullRequestText } from "../src/core-improvement-pull-request.ts";
@@ -76,6 +79,25 @@ describe("what core-improvement work may do outside this node", () => {
     "curl -X POST https://api.github.com/repos/x/y/merges -d x=y",
   ])("refuses %s", (command) => {
     expect(allowed(command)).toBe(false);
+  });
+
+  it("reads the description from its own file only, and on Windows refuses single quotes cmd.exe would not honour", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "cc-pr-body-"));
+    try {
+      const create = 'gh pr create --draft --title "fix it" --body-file pr-body.md';
+      const ask = (command: string, platform: NodeJS.Platform) =>
+        coreImprovementCommandRefusal(command, "github_token", { ...input, platform, cwd }) === undefined;
+      expect(ask(create, "win32")).toBe(false);
+      writeFileSync(join(cwd, "pr-body.md"), "Evidence: assistant-failed:rt_one\nVerification: pnpm test passed\n");
+      writeFileSync(join(cwd, "other.md"), "Evidence: assistant-failed:rt_one\nVerification: pnpm test passed\n");
+      expect(ask(create, "win32")).toBe(true);
+      expect(ask(create, "linux")).toBe(true);
+      expect(ask(create.replace("pr-body.md", "other.md"), "linux")).toBe(false);
+      expect(ask(`${create} --body x`, "linux")).toBe(false);
+      expect(ask(create.replace('"fix it"', "'x --draft=false'"), "win32")).toBe(false);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
   });
 
   it("never hands a secret to any other command", () => {

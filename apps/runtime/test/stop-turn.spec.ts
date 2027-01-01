@@ -13,6 +13,7 @@ import { handleRequest, type GatewayDeps } from "../src/gateway.ts";
 import { SURFACE_HEADER } from "../src/routes/http.ts";
 import { type ModelTurn, createModelTurn } from "../src/model-turn.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
+import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 
 /**
  * Stopping the reply one conversation is writing.
@@ -367,8 +368,10 @@ describe("typing \"stop everything\"", () => {
     deps = { services, now: () => AT };
   });
 
-  afterEach(() => {
-    rmSync(dir, { recursive: true, force: true });
+  afterEach(async () => {
+    // The open database holds its files, which Windows refuses to remove.
+    services.runtime.close();
+    await removeTestDirectory(dir);
   });
 
   const call = (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) =>

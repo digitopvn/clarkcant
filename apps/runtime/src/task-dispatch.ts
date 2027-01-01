@@ -1,5 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import { lstatSync, realpathSync, statSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import type {
@@ -79,7 +80,7 @@ import { fitHead } from "./card-text.ts";
 import { GITHUB_TOKEN_SECRET_NAME } from "@clarkcant/signal-sources";
 
 import { commandEnvironment } from "./child-env.ts";
-import { coreImprovementCommandRefusal } from "./core-improvement.ts";
+import { coreImprovementCommandRefusal, PR_BODY_FILE } from "./core-improvement.ts";
 import { type RunGh, checkPullRequest, pullRequestText } from "./core-improvement-pull-request.ts";
 import { madeReadmeDraft } from "./delegated-inputs.ts";
 import { hostText } from "./host-text.ts";
@@ -1622,8 +1623,8 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
             readable: read,
             intent,
             ...(improvement === undefined ? {} : {
-              restrict: (command: string, secretRef: string | undefined) => coreImprovementCommandRefusal(command, secretRef, {
-                branch: managedBranchFor(job.taskId), hypothesisId: improvement.hypothesisId,
+              restrict: (command: string, secretRef: string | undefined, cwd: string) => coreImprovementCommandRefusal(command, secretRef, {
+                branch: managedBranchFor(job.taskId), hypothesisId: improvement.hypothesisId, cwd,
               }),
             }),
             // The task's effect ledger: a command that reaches outside the node is written against this run.
@@ -2096,7 +2097,12 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
 
   /** What the task committed stays on its branch; a worktree with uncommitted changes is kept and said so. */
   async function takeAwayWorktrees(taskId: string, conversationId: string, worktrees: readonly ManagedWorktree[]): Promise<void> {
+    const origin = getTask(deps.conductor.db, taskId)?.origin;
     for (const worktree of worktrees) {
+      // The pull request's description is the host's own arrangement, not work left uncommitted.
+      if (origin?.kind === "interactive" && origin.coreImprovement !== undefined) {
+        await rm(join(worktree.path, PR_BODY_FILE), { force: true }).catch(() => undefined);
+      }
       const removed = await removeManagedWorktree({ repoPath: worktree.repoPath, path: worktree.path });
       if (!removed.removed) deps.onWorktreeKept?.({ taskId, conversationId, path: worktree.path, branch: worktree.branch });
     }

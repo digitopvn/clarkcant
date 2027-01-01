@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { lstatSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 
 import {
   FEEDBACK_REPOSITORY, conversationIdSchema, isTerminal, nodeIdSchema, principalIdSchema, taskIdSchema,
@@ -33,7 +35,14 @@ export interface CoreImprovementTarget {
   repository: string;
 }
 
-const HOW_TO = "Write the pull request with `gh pr create --draft --title '...' --body '...'` (single quotes, no backticks). The body needs an `Evidence` section with the hypothesis line and a `Verification` section saying what you ran and what it reported.";
+/**
+ * Where the pull request's description is written, at the top of the task's checkout. A file, because cmd.exe ends a
+ * command line at the first newline and does not read single quotes, so a description with two sections cannot be an
+ * argument on Windows. The host removes it before it takes the checkout away.
+ */
+export const PR_BODY_FILE = "pr-body.md";
+
+const HOW_TO = `Write the pull request description to \`${PR_BODY_FILE}\` at the top of this checkout (do not commit it), then run \`gh pr create --draft --title "..." --body-file ${PR_BODY_FILE}\` (double quotes, no backticks). The description needs an \`Evidence\` section with the hypothesis line and a \`Verification\` section saying what you ran and what it reported.`;
 
 /** Shells and programs that mostly exist to start another, also refused as an argument of a runner. */
 const SHELLS = [
@@ -59,9 +68,20 @@ const GH_READS: Readonly<Record<string, ReadonlySet<string>>> = {
 
 const programOf = (word: string): string => (word.split(/[\\/]/u).pop() ?? "").toLowerCase().replace(/\.(exe|cmd|bat)$/u, "");
 
+/** The description file `gh` would read from `cwd`: an ordinary file only, so a link cannot publish another one. */
+function readBodyFile(cwd: string): string | undefined {
+  try {
+    const path = join(cwd, PR_BODY_FILE);
+    const found = lstatSync(path);
+    return found.isFile() && found.size <= 65_536 ? readFileSync(path, "utf8") : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Whether these are the flags of a draft pull request from this branch to its own repository, carrying both sections. */
-function draftWithEvidence(flags: readonly string[], hypothesisId: string): boolean {
-  const names: Readonly<Record<string, string>> = { "--title": "title", "-t": "title", "--body": "body", "-b": "body", "--base": "base", "-B": "base" };
+function draftWithEvidence(flags: readonly string[], hypothesisId: string, cwd: string | undefined): boolean {
+  const names: Readonly<Record<string, string>> = { "--title": "title", "-t": "title", "--body": "body", "-b": "body", "--body-file": "body-file", "-F": "body-file", "--base": "base", "-B": "base" };
   const given = new Map<string, string>();
   let draft = false;
   for (let index = 0; index < flags.length; index += 1) {
@@ -76,7 +96,10 @@ function draftWithEvidence(flags: readonly string[], hypothesisId: string): bool
     if (name === undefined || value === undefined || given.has(name)) return false;
     given.set(name, value);
   }
-  return draft && pullRequestBodyProblem(given.get("body") ?? "", hypothesisId) === undefined;
+  const file = given.get("body-file");
+  if (file !== undefined && (file !== PR_BODY_FILE || given.has("body") || cwd === undefined)) return false;
+  const body = file === undefined ? given.get("body") : readBodyFile(cwd ?? "");
+  return draft && pullRequestBodyProblem(body ?? "", hypothesisId) === undefined;
 }
 
 /**
@@ -87,7 +110,7 @@ function draftWithEvidence(flags: readonly string[], hypothesisId: string): bool
 export function coreImprovementCommandRefusal(
   command: string,
   secretRef: string | undefined,
-  input: { branch: string; hypothesisId: string; platform?: NodeJS.Platform },
+  input: { branch: string; hypothesisId: string; cwd?: string; platform?: NodeJS.Platform },
 ): string | undefined {
   const push = `git push origin HEAD:refs/heads/${input.branch}`;
   const only = `This task may only push with \`${push}\` and open a draft pull request; other git and gh commands that change things, and commands run through a shell or wrapper, are refused. The person merges and releases after review. ${HOW_TO}`;
@@ -111,7 +134,9 @@ export function coreImprovementCommandRefusal(
       const rest = words.slice(2).filter((word) => word !== "-u" && word !== "--set-upstream");
       const exact = pushes
         ? rest.length === 2 && rest[0] === "origin" && rest[1] === `HEAD:refs/heads/${input.branch}`
-        : draftWithEvidence(words.slice(3), input.hypothesisId);
+        // cmd.exe splits inside single quotes, so there the words read here are not the ones `gh` would be given.
+        : !((input.platform ?? process.platform) === "win32" && command.includes("'")) &&
+          draftWithEvidence(words.slice(3), input.hypothesisId, input.cwd);
       if (!alone || !exact) return refused;
       continue;
     }
