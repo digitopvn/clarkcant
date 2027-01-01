@@ -31,6 +31,7 @@ import { inputRefusalOf, prepareAgent, type CodingAgentHost } from "./run.ts";
 import { filesLine, startTexts } from "./start-texts.ts";
 import { CODING_AGENT_TASK_PREFIX, type CodingAgentWork } from "./task-scope.ts";
 import { codingAgentProblemMessage, codingAgentProblemText } from "./texts.ts";
+import { refused } from "../tool-outcome.ts";
 
 /**
  * Starting a coding agent on exactly what the person said: which branch, which name in the code, and what they handed
@@ -79,7 +80,8 @@ export const HANDED_OVER = "End the turn now, unless the person also asked for s
 const WAITS = " It has not started: this machine is already doing as much as it does at once. It starts by itself when something ends. Tell the person it is waiting its turn.";
 const MAX_GOAL = 4_000;
 
-export const refuse = (why: string): { text: string } => ({ text: `Nothing was started or changed. ${why}` });
+export const refuse = (why: string): { text: string; isError: true } =>
+  refused("AGENT_WORK_NOT_STARTED", `Nothing was started or changed. ${why}`, "Do what the sentence says before asking again.");
 const digest = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 export const agentTaskId = (about: unknown): TaskId => taskIdSchema.parse(CODING_AGENT_TASK_PREFIX + digest(about));
 const questionTaskId = (nodeId: string, conversationId: string, questionId: string): TaskId => agentTaskId([nodeId, conversationId, questionId]);

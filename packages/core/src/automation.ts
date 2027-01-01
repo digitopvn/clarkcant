@@ -14,6 +14,7 @@ import {
   SIGNAL_PAYLOAD_MAX_BYTES,
   automationScheduleSchema,
   envelopeWidening,
+  type DeliveryOutcome,
   type DeliveryTarget,
   executionEnvelopeSchema,
   intentActionSchema,
@@ -635,6 +636,11 @@ export interface AutomationInput {
    * the owner asked for it: naming a channel puts it, and the `communication` effect, in the envelope.
    */
   channelDelivery?: Extract<DeliveryTarget, { kind: "channel" }>[];
+  /**
+   * Which routine outcomes still leave an inbox entry, when the owner narrowed it. Absent, all of them do; failures and
+   * anything waiting for the person always do. Set only here, never by an edit.
+   */
+  inboxDelivery?: DeliveryOutcome[];
 }
 
 export type AutomationResult = { ok: true; intent: PersistentIntent } | { ok: false; code: string; message: string };
@@ -729,16 +735,21 @@ export function createAutomation(
   }
   const reach = intentEnvelope(deps.nodeId, parsed.data.do, limit === undefined ? undefined : { maxWallClockMs: limit });
   const channels = input.channelDelivery ?? [];
-  const envelope: ExecutionEnvelope =
-    channels.length === 0
-      ? reach
+  const targets: DeliveryTarget[] = [
+    ...(input.inboxDelivery === undefined ? [] : [{ kind: "inbox" as const, on: input.inboxDelivery }]),
+    // The words a channel is sent are the ones set here: an edit of the summary does not reach the channel.
+    ...channels.map((target) => ({ ...target, label: parsed.data.summary.slice(0, 200) })),
+  ];
+  const envelope: ExecutionEnvelope = {
+    ...reach,
+    ...(channels.length === 0
+      ? {}
       : {
-          ...reach,
           connections: [...new Set(channels.map((target) => target.connectionId))],
           allowedEffects: [...new Set<ExecutionEnvelope["allowedEffects"][number]>([...reach.allowedEffects, "communication"])],
-          // The words a channel is sent are the ones set here: an edit of the summary does not reach the channel.
-          deliveryTargets: channels.map((target) => ({ ...target, label: parsed.data.summary.slice(0, 200) })),
-        };
+        }),
+    ...(targets.length === 0 ? {} : { deliveryTargets: targets }),
+  };
   const unusable = envelopeProblem(envelope);
   if (unusable !== undefined) return { ok: false, code: "AUTOMATION_INVALID", message: unusable };
   const intent: PersistentIntent = { ...parsed.data, envelope };
@@ -755,6 +766,8 @@ export interface AutomationChange {
   do?: IntentAction;
   schedule?: AutomationSchedule;
   allowSelfTriggered?: boolean;
+  /** What reaches the inbox from now on; `everything` lifts a narrowing. The caller has checked the owner asked. */
+  inboxDelivery?: DeliveryOutcome[] | "everything";
 }
 
 /**
@@ -812,14 +825,27 @@ export function updateAutomation(
       nextFireAt = first.at;
     }
   }
-  // The summary is only a label. Other edits revoke previously fired slots, even within the same clock tick.
+  let envelope = existing.envelope;
+  if (change.inboxDelivery !== undefined) {
+    if (envelope === undefined) {
+      return { ok: false, code: "AUTOMATION_INVALID", message: "it was set up before results could be narrowed; remove it and set it up again" };
+    }
+    const { deliveryTargets, ...bare } = envelope;
+    const targets: DeliveryTarget[] = [
+      ...(change.inboxDelivery === "everything" ? [] : [{ kind: "inbox" as const, on: change.inboxDelivery }]),
+      ...(deliveryTargets ?? []).filter((target) => target.kind !== "inbox"),
+    ];
+    envelope = targets.length === 0 ? bare : { ...bare, deliveryTargets: targets };
+  }
+  // The summary and the inbox choice change nothing about what runs. Other edits revoke previously fired slots, even within the same clock tick.
   const { nextFireAt: _previous, schedule: _schedule, localProjectRequest: previousRequest, ...rest } = existing;
-  const rename = Object.keys(change).every((key) => key === "summary");
+  const rename = Object.keys(change).every((key) => key === "summary" || key === "inboxDelivery");
   const request = rename ? previousRequest : change.localProjectRequest;
   const editedProject = schedule !== undefined && !rename && (previousRequest || request || existing.localProjectRevision !== undefined);
   const candidate: PersistentIntent = {
     ...rest,
     ...(request ? { localProjectRequest: request } : {}),
+    ...(envelope === undefined ? {} : { envelope }),
     ...(editedProject ? { localProjectRevision: existing.revision + 1 } : {}),
     ...(change.summary === undefined ? {} : { summary: change.summary }),
     when: { topic: schedule !== undefined ? TIMER_TOPIC : (change.topic ?? existing.when.topic) },

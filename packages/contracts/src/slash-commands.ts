@@ -40,6 +40,10 @@ import { instantSchema } from "./primitives.ts";
  * `/projects` lists the projects Clark has indexed and the folders it may work in. `/inbox` and `/memory` open the
  * inbox and the Memory settings, through the same app intents a sentence and a click reach.
  *
+ * `/terminal` opens a shell of the person's own in the conversation (`/terminal <folder>`: in that folder), and only for
+ * what the person typed or said themselves. `/voice` starts voice through the same `voice.open` app intent the button
+ * reaches.
+ *
  * `/policy` lists the permissions the person asked to have remembered, each with a button that revokes it.
  *
  * `/improvements` lists what keeps going wrong, with how often and what might help. It only reads; nothing is changed.
@@ -77,6 +81,8 @@ export const SLASH_COMMANDS = [
   "inbox",
   "memory",
   "improvements",
+  "terminal",
+  "voice",
 ] as const;
 export const slashCommandSchema = z.enum(SLASH_COMMANDS);
 export type SlashCommand = z.infer<typeof slashCommandSchema>;
@@ -96,6 +102,7 @@ const LIST_SENTENCES: readonly (readonly [SlashCommand, RegExp])[] = [
     // Only an explicit request for the list: "what could go better?" belongs to whatever is being discussed.
     /^(?:(?:show|list|open)(?: me)?(?: my| the)? improvement suggestions|(?:mở|xem|hiện|liệt kê)(?: các| danh sách)? đề xuất cải thiện)$/u,
   ],
+  ["terminal", /^(?:open(?: me)?(?: a| the| a new| new)? terminal|mở(?: một| cho (?:tui|tôi|mình))? (?:terminal|cửa sổ dòng lệnh)(?: mới)?)$/u],
   ["projects", /^(?:(?:show|list|open)(?: me)?(?: my| the)? projects|(?:mở|xem|hiện|liệt kê)(?: các| danh sách)? dự án(?: của (?:tui|tôi|mình))?)$/u],
 ];
 

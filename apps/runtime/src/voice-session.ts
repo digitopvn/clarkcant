@@ -2177,7 +2177,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             // Asked before anything runs. A widget says which of its actions need a person, and a spoken sentence is
             // not a person deciding.
             waitingWidget = press;
-            const question = describeVoiceWidgetAction(resolved.action);
+            const question = describeVoiceWidgetAction(resolved.action, locale());
             send({ type: "transcript", role: "assistant", text: question, final: true });
             say(question);
             return;

@@ -32,8 +32,8 @@ import type { NodeServices } from "./services.ts";
 /**
  * Telling the external channels a standing request names how one of its runs ended.
  *
- * The run's notice and conversation message are the canonical record and are written where they always were; this only
- * adds channel copies, so nothing is duplicated in the app. What it sends is one host-written line with the request's
+ * The run's notice and conversation message are the canonical record, written by whoever ran it (an `inbox` target only
+ * narrows which routine notices are written, see `inboxQuiet`); this only adds channel copies, so nothing is duplicated in the app. What it sends is one host-written line with the request's
  * summary — never the result, the goal or anything a tool read.
  *
  * It is a sweep over what is stored rather than a callback, so a node that stops anywhere does the rest after it starts:
@@ -65,7 +65,7 @@ const SEND_TIMEOUT_MS = 30_000;
 type ChannelTarget = Extract<DeliveryTarget, { kind: "channel" }>;
 
 /** The statuses a target's outcomes ask to hear. `report` is a reminder, or a scheduled run that succeeded. */
-function subscribed(intent: PersistentIntent, target: ChannelTarget): EndedRunStatus[] {
+function subscribed(intent: PersistentIntent, target: DeliveryTarget): EndedRunStatus[] {
   const statuses = new Set<EndedRunStatus>();
   for (const outcome of target.on) {
     if (outcome === "succeeded") statuses.add("succeeded");
@@ -77,6 +77,16 @@ function subscribed(intent: PersistentIntent, target: ChannelTarget): EndedRunSt
     }
   }
   return [...statuses];
+}
+
+/**
+ * Whether the owner asked for this routine news of a standing request to stay out of the inbox, and so out of the OS and
+ * web notifications drawn from it. Only an `inbox` target narrows, and only success and reminders: a failure, an unknown
+ * outcome and anything waiting for the person always reach the inbox. The conversation gets every result regardless.
+ */
+export function inboxQuiet(intent: PersistentIntent | undefined, status: "succeeded" | "reminded"): boolean {
+  const targets = (intent?.envelope?.deliveryTargets ?? []).filter((target) => target.kind === "inbox");
+  return intent !== undefined && targets.length > 0 && !targets.some((target) => subscribed(intent, target).includes(status));
 }
 
 /** Tell the person, once, that a channel copy did not reach the channel. */

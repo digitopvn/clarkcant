@@ -1103,6 +1103,7 @@ export const MESSAGES_TIMELINE_VI = {
 
   // ConversationPinSurfaces.tsx
   "widgets.pins.unpin": "Bỏ ghim",
+  "widgets.pins.expand": "Mở rộng",
   "widgets.pins.untitled": "Widget đã ghim",
 
   // widget-library/InstalledProvenance.tsx
@@ -2431,6 +2432,7 @@ export const MESSAGES_TIMELINE_EN = {
   "widgets.detached.isolatedFrame": "This window cannot run a widget in its own frame; reattach it to show it in the conversation.",
 
   "widgets.pins.unpin": "Unpin",
+  "widgets.pins.expand": "Expand",
   "widgets.pins.untitled": "Pinned widget",
 
   "widgets.provenance.title": "Installed packages",

@@ -406,7 +406,8 @@ export async function answerSpokenQuestion(
   });
   if (!result.ok) return { ok: false, message: result.message };
   if (result.lookup) return spokenLookupResult(result.lookup, interactionDepsFor(services, conversationId).language?.() === "en");
-  return { ok: true, message: workChoice || started ? result.note : "Đã ghi câu trả lời." };
+  const recorded = interactionDepsFor(services, conversationId).language?.() === "en" ? "Your answer is saved." : "Đã ghi câu trả lời.";
+  return { ok: true, message: workChoice || started ? result.note : recorded };
 }
 
 type VoiceQuestion = Extract<PendingVoiceInteraction, { kind: "question" }>;
@@ -447,7 +448,7 @@ function spokenLookupResult(outcome: ConductorOutcome, english: boolean): VoiceQ
 type SpokenSentenceInput = Parameters<NonNullable<VoiceGatewayOptions["answer"]>>[0];
 
 /** The commands that only show or open something, so a spoken sentence may run them. The rest change things. */
-const SPOKEN_COMMANDS: readonly SlashCommand[] = ["sessions", "processes", "automations", "projects", "inbox", "memory", "policy", "improvements"];
+const SPOKEN_COMMANDS: readonly SlashCommand[] = ["sessions", "processes", "automations", "projects", "inbox", "memory", "policy", "improvements", "terminal"];
 
 /**
  * What a finished sentence does.
@@ -480,7 +481,7 @@ export async function answerSpokenSentence(
   if (listed !== undefined && SPOKEN_COMMANDS.includes(listed.command)) {
     const answer = await answerSlashCommand(services, {
       principalId: services.runtime.identity.ownerPrincipalId, kind: "user", nodeId: services.runtime.identity.nodeId,
-    }, { conversationId, typed: listed, at: () => spokenAt as never });
+    }, { conversationId, typed: listed, at: () => spokenAt as never, origin: "person" });
     appendHostReply(services, { conversationId, blocks: slashCommandBlocks(answer), at: spokenAt as never });
     if (answer.appIntent !== undefined && onAppIntent !== undefined) {
       services.hostControl.expect(answer.appIntent);

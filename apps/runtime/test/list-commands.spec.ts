@@ -110,6 +110,64 @@ describe("list commands", () => {
   });
 });
 
+describe("/terminal and /voice", () => {
+  const terminalCards = () => messagesSince(services.runtime.db, "conv_list", 0, 40)
+    .flatMap((message) => message.blocks).filter((block) => block.type === "terminal-session-card");
+
+  it("reads the whole sentence only", () => {
+    expect(sentenceSlashCommand("Open a terminal.")?.command).toBe("terminal");
+    expect(sentenceSlashCommand("mở một terminal mới")?.command).toBe("terminal");
+    expect(sentenceSlashCommand("open a terminal in the demo project")).toBeUndefined();
+  });
+
+  it("starts voice through the voice.open app intent", async () => {
+    expect((await say("/voice")).body.appIntent).toMatchObject({ intent: { kind: "voice.open" } });
+  });
+
+  it("opens nothing for a client that is not the person", async () => {
+    const response = await handleRequest(deps, {
+      method: "POST",
+      path: "/conversations/conv_list/messages",
+      query: {},
+      headers: { authorization: `Bearer ${services.runtime.identity.localToken}` },
+      body: JSON.stringify({ text: "/terminal" }),
+    });
+    expect(response.status).toBe(200);
+    expect(terminalCards()).toHaveLength(0);
+    expect(services.terminals.list()).toHaveLength(0);
+  });
+
+  it("says why in the person's language when the folder does not exist, and opens nothing", async () => {
+    // The text itself, not its JSON form: a Windows path gains backslashes when serialised.
+    const answered = () => (messagesSince(services.runtime.db, "conv_list", 0, 40).at(-1)?.blocks ?? [])
+      .map((block) => (block.type === "text" ? block.content : "")).join("\n");
+    const missing = join(dir, "missing");
+    await say(`/terminal ${missing}`);
+    expect(answered()).toContain(`Không có thư mục ${missing}`);
+    expect((await call("PUT", "/preferences/experience.language", { value: "en" })).status).toBe(200);
+    await say(`/terminal ${missing}`);
+    expect(answered()).toContain(`There is no folder ${missing}`);
+    expect(terminalCards()).toHaveLength(0);
+    expect(services.terminals.list()).toHaveLength(0);
+  });
+
+  it("reports the failure the node really had, not a guess", async () => {
+    expect((await call("PUT", "/preferences/experience.language", { value: "en" })).status).toBe(200);
+    services.terminals.open = async () => ({ ok: false, reason: "x", reasonEn: "this computer cannot open a command window: no pty" });
+    await say("/terminal");
+    const text = JSON.stringify(messagesSince(services.runtime.db, "conv_list", 0, 40).at(-1)?.blocks);
+    expect(text).toContain("cannot open a command window: no pty");
+    expect(terminalCards()).toHaveLength(0);
+  });
+
+  it("opens a shell for the person and writes its host card, or says the node has none", async () => {
+    const available = await services.terminals.availability();
+    await say(`/terminal ${dir}`);
+    expect(terminalCards()).toHaveLength(available.ok ? 1 : 0);
+    for (const terminal of services.terminals.list()) services.terminals.kill(terminal.terminalId);
+  });
+});
+
 describe("a scheduled project edit on /automations", () => {
   async function scheduled(): Promise<{ intentId: string; path: string }> {
     await call("POST", "/conversations/conv_list/messages", { text: "every 60 minutes fix the typo in demo" });

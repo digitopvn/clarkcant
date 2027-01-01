@@ -3,6 +3,7 @@ import { basename, isAbsolute, posix, resolve, win32 } from "node:path";
 
 import { calendarScheduleSchema, deliveryOutcomeSchema, deliveryTargetSchema } from "@clarkcant/contracts";
 import type {
+  DeliveryOutcome,
   AutomationSchedule,
   DeliveryTarget,
   EffectCategory,
@@ -165,7 +166,9 @@ function describe(intent: PersistentIntent, runs: readonly { state: string; crea
   const limit = intent.do.kind === "task" ? intent.envelope?.budget?.maxWallClockMs : undefined;
   const limited = limit === undefined ? "" : ` · each run stopped after ${String(limit / 60_000)} min`;
   const sends = channels.length === 0 ? "" : ` · sends a status line to ${channels.join(", ")}`;
-  return `- ${intent.intentId} · ${intent.state} · ${intent.summary}\n  when ${describeWhen(intent)} → ${describeDo(intent.do, Boolean(intent.namedProject))}${limited}${sends} · ${lately}${reason}${next}`;
+  const narrowed = (intent.envelope?.deliveryTargets ?? []).find((target) => target.kind === "inbox");
+  const inbox = narrowed === undefined ? "" : ` · inbox only for ${narrowed.on.join("/")}, failures and questions`;
+  return `- ${intent.intentId} · ${intent.state} · ${intent.summary}\n  when ${describeWhen(intent)} → ${describeDo(intent.do, Boolean(intent.namedProject))}${limited}${inbox}${sends} · ${lately}${reason}${next}`;
 }
 
 function readMatch(raw: unknown): { ok: true; match: MatchCondition[] } | { ok: false; text: string } {
@@ -530,18 +533,60 @@ function saysName(words: string, name: string): boolean {
 }
 
 /**
- * The channels a new automation is to tell. Only the owner asking in their own message names one, by its id, its space
+ * Whether the words ask to hear less. Narrowing hides news, so an owner's message about something else never does it.
+ */
+function asksForLess(words: string): boolean {
+  const said = words
+    .normalize("NFC")
+    .toLowerCase()
+    .replaceAll("\u2019", "'")
+    // "don't forget to tell me" and "đừng quên báo tôi" ask to hear, so their negation narrows nothing.
+    .replace(/\b(don't|do not|never) (forget|fail|stop|miss)\b/gu, " ")
+    .replace(/(?<!\p{L})(đừng|không được|chớ)( có)? (quên|ngừng|ngưng|bỏ lỡ)(?!\p{L})/gu, " ");
+  return [
+    /\b(only|just)\b[^.!?\n]{0,40}\b(when|if|on)\b[^.!?\n]{0,40}\b(fail\w*|errors?|wrong|breaks?|problems?)/u,
+    /\b(only|just|don't|do not|not|no|never|stop|without|less|fewer|quiet|mute)\b[^.!?\n]{0,40}\b(inbox|notif\w*|alerts?|ping\w*|bother\w*)/u,
+    /\bkeep\b[^.!?\n]{0,40}\b(quiet|down|clean|clear|out of|minimum)\b/u,
+    /\b(don't|do not|no need to|never|stop)\b[^.!?\n]{0,20}\b(tell|telling|message|messaging) me\b/u,
+    /\b(quietly|silently)\b/u,
+    /\bonly\b[^.!?\n]{0,30}\b(in (the|this) (conversation|chat))/u,
+    /(?<!\p{L})chỉ(?!\p{L})[^.!?\n]{0,40}(?<!\p{L})(khi|nếu)(?!\p{L})[^.!?\n]{0,40}(lỗi|thất bại|hỏng|sự cố)/u,
+    /(?<!\p{L})(chỉ|đừng|không cần|không phải|khỏi|tắt|bớt)(?!\p{L})[^.!?\n]{0,40}(hộp thư|thông báo|(?<!\p{L})báo(?! cáo))/u,
+    /(?<!\p{L})(im lặng|âm thầm)(?!\p{L})/u,
+  ].some((pattern) => pattern.test(said));
+}
+
+const NOT_ASKED_FOR_LESS =
+  "the user's message does not ask to be told less. Ask them which results they want in the inbox, and do not choose for them.";
+
+/** What `inbox` on an edit asks for, from the owner's own words: outcomes to keep, or everything again. */
+function readInboxChange(
+  deps: AutomationToolDeps,
+  raw: unknown,
+): { ok: true; inbox: DeliveryOutcome[] | "everything" } | { ok: false; text: string } {
+  const words = ownerAsking(deps);
+  if (words === undefined) return { ok: false, text: "Not changed: only the owner, asking in their own message, can choose what reaches the inbox." };
+  if (Array.isArray(raw) && raw.length === 1 && raw[0] === "everything") return { ok: true, inbox: "everything" };
+  const chosen = deliveryTargetSchema.safeParse({ kind: "inbox", on: raw });
+  if (!chosen.success) return { ok: false, text: `Not changed: inbox lists ${DELIVER_OUTCOMES.join(", ")}, or is ["everything"].` };
+  if (!asksForLess(words)) return { ok: false, text: `Not changed: ${NOT_ASKED_FOR_LESS}` };
+  return { ok: true, inbox: [...new Set(chosen.data.on)] };
+}
+
+/**
+ * Where a new automation is to tell how it went. `inbox` narrows which routine outcomes leave an inbox entry, on the
+ * owner's own message asking for less. For a channel, only the owner asking in their own message names one, by its id, its space
  * or, when only one is bound there, its provider: a connected channel is not permission to send there, and a channel
  * the model picked by itself is not the owner's choice.
  */
 function readDelivery(
   deps: AutomationToolDeps,
   raw: unknown,
-): { ok: true; targets?: Extract<DeliveryTarget, { kind: "channel" }>[] } | { ok: false; text: string } {
+): { ok: true; targets?: Extract<DeliveryTarget, { kind: "channel" }>[]; inbox?: DeliveryOutcome[] } | { ok: false; text: string } {
   if (raw === undefined || (Array.isArray(raw) && raw.length === 0)) return { ok: true };
   const words = ownerAsking(deps);
   if (words === undefined) {
-    return { ok: false, text: "Not set up: only the owner, asking in their own message, can have results sent to a channel." };
+    return { ok: false, text: "Not set up: only the owner, asking in their own message, can choose where results are told. Leave deliverTo out." };
   }
   const usable = activeChannelBindings(deps.db).filter((binding) => {
     const connection = getExternalConnection(deps.db, binding.connectionRef);
@@ -553,8 +598,19 @@ function readDelivery(
       : `Bound channels: ${usable.map((binding) => `${binding.bindingId} (${binding.provider} ${binding.spaceKind} ${binding.externalSpaceId})`).join(", ")}.`;
   if (!Array.isArray(raw) || raw.length > 8) return { ok: false, text: "deliverTo is a list of up to 8 { channel, on }" };
   const targets: Extract<DeliveryTarget, { kind: "channel" }>[] = [];
+  let inbox: DeliveryOutcome[] | undefined;
   for (const entry of raw) {
     const { channel, on } = (typeof entry === "object" && entry !== null ? entry : {}) as Record<string, unknown>;
+    if (channel === "conversation") {
+      return { ok: false, text: "Not set up: this conversation always gets every result and cannot be narrowed. Leave that entry out." };
+    }
+    if (channel === "inbox") {
+      const chosen = deliveryTargetSchema.safeParse({ kind: "inbox", on });
+      if (!chosen.success) return { ok: false, text: `Not set up: on lists what to send, from ${DELIVER_OUTCOMES.join(", ")}.` };
+      if (!asksForLess(words)) return { ok: false, text: `Not set up: ${NOT_ASKED_FOR_LESS}` };
+      inbox = [...new Set([...(inbox ?? []), ...chosen.data.on])];
+      continue;
+    }
     const binding = usable.find((candidate) => candidate.bindingId === channel);
     if (binding === undefined) return { ok: false, text: `Not set up: ${String(channel)} is not a bound channel. ${known}` };
     const soleOfProvider = usable.filter((candidate) => candidate.provider === binding.provider).length === 1;
@@ -571,7 +627,7 @@ function readDelivery(
     }
     targets.push(parsed.data);
   }
-  return { ok: true, targets };
+  return { ok: true, targets, ...(inbox && { inbox }) };
 }
 
 function projectRequest(deps: AutomationToolDeps, schedule: AutomationSchedule | undefined, action: IntentAction) {
@@ -650,7 +706,7 @@ export function changeAutomation(
   const { serviceDeps, delegationDeps, handOver } = handing(deps);
   const listed = listAutomations({ db: deps.db }, deps.principalId).find((entry) => entry.intent.intentId === intentId);
   const current = listed?.intent;
-  if (Object.keys(change).length === 0) return { ok: false, text: "Nothing to change: pass change, summary, match, goal or message." };
+  if (Object.keys(change).length === 0) return { ok: false, text: "Nothing to change: pass change, summary, match, goal, message or inbox." };
 
   if (current?.namedProject && change.state === "paused" && (change.do || change.match)) {
     return { ok: false, text: "Pause the project timer and edit its instructions separately." };
@@ -791,14 +847,15 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
             type: "array",
             maxItems: 8,
             description:
-              "Only when the user asked for results to be sent to a messaging channel. A short status line is sent there, " +
-              "never the result itself.",
+              "Only when the user asked where to be told. channel \"inbox\" narrows which successes and reminders leave an inbox " +
+              "entry and notification (failures and questions always do; the conversation always gets the result). A bound " +
+              "messaging channel gets a short status line, never the result itself.",
             items: {
               type: "object",
               additionalProperties: false,
               required: ["channel", "on"],
               properties: {
-                channel: { type: "string", description: "The bound channel's id (chb_…). A wrong id answers with the bound ones." },
+                channel: { type: "string", description: "\"inbox\", or the bound channel's id (chb_…). A wrong id answers with the bound ones." },
                 on: { type: "array", minItems: 1, items: { type: "string", enum: [...DELIVER_OUTCOMES] }, description: "report: a reminder or a scheduled run that succeeded." },
               },
             },
@@ -886,6 +943,7 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
           ...(namedProject && { namedProject }),
           ...(delivery.targets && { channelDelivery: delivery.targets }),
           ...(minutes.ms !== undefined && task?.executor === undefined && { maxWallClockMs: minutes.ms }),
+          ...(delivery.inbox && { inboxDelivery: delivery.inbox }),
           principalId: deps.principalId,
           conversationId: deps.conversationId,
           summary,
@@ -956,6 +1014,14 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
           match: MATCH_SCHEMA,
           goal: { type: "string", description: "A new goal for a task automation." },
           message: { type: "string", description: "A new message for a reminder." },
+          inbox: {
+            type: "array",
+            minItems: 1,
+            items: { type: "string", enum: [...DELIVER_OUTCOMES, "everything"] },
+            description:
+              "Only when the user asked to change what reaches the inbox: the successes and reminders to keep, or " +
+              "[\"everything\"] to lift the narrowing. Failures and questions always arrive.",
+          },
         },
       },
       promptSnippet: "update_automation — pause, resume, remove or edit an automation by id",
@@ -963,12 +1029,13 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
         const intentId = typeof params.intentId === "string" ? params.intentId.trim() : "";
         if (intentId === "") return refused("INTENT_ID_REQUIRED", "intentId is required; call list_automations to see the ids.", "Call list_automations for the ids.");
         const change: AutomationChange = {};
-        // What a delivering automation says leaves this machine, so only its owner changes it. Anyone may quiet it.
+        // Where an automation is told was the owner's choice, and what it sends to a channel leaves this machine, so only
+        // the owner changes it. Anyone may pause or remove it.
         const held = getPersistentIntent(deps.db, intentId);
         const quieting = (params.change === "pause" || params.change === "remove") &&
-          ["summary", "match", "goal", "message"].every((key) => params[key] === undefined);
+          ["summary", "match", "goal", "message", "inbox"].every((key) => params[key] === undefined);
         if (held?.envelope?.deliveryTargets !== undefined && !quieting && ownerAsking(deps) === undefined) {
-          return refused("OWNER_ONLY", "Not changed: it sends to a channel, so only the owner, asking in their own message, can change it. It can be paused or removed.", "Pause or remove it, or ask the owner to change it.");
+          return refused("OWNER_ONLY", "Not changed: its owner chose where it is told, so only the owner, asking in their own message, can change it. It can be paused or removed.", "Pause or remove it, or ask the owner to change it.");
         }
         if (params.change === "pause") change.state = "paused";
         else if (params.change === "resume") change.state = "active";
@@ -978,6 +1045,11 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
           const match = readMatch(params.match);
           if (!match.ok) return refused("INVALID_AUTOMATION", match.text, "Correct what the message names and call again.");
           change.match = match.match;
+        }
+        if (params.inbox !== undefined) {
+          const inbox = readInboxChange(deps, params.inbox);
+          if (!inbox.ok) return refused("INVALID_DELIVERY", inbox.text, "Correct what the message names and call again.");
+          change.inboxDelivery = inbox.inbox;
         }
         const newGoal = typeof params.goal === "string" ? params.goal.trim() : "";
         const newMessage = typeof params.message === "string" ? params.message.trim() : "";

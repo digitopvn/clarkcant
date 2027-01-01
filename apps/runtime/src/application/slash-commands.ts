@@ -13,7 +13,11 @@ import {
   THINKING_LEVELS,
   appIntentNotUnderstood,
   type IntentRun,
+  type TurnOrigin,
+  terminalSessionCardSchema,
 } from "@clarkcant/contracts";
+import { homedir } from "node:os";
+import { resolve } from "node:path";
 import { listAutomations, listPermissionGrants, readThinkingLevel, writeRegisteredPreference } from "@clarkcant/core";
 import { appendAuditEvent, getConversation, listConversations, listProjects } from "@clarkcant/storage";
 
@@ -27,6 +31,7 @@ import { composeFeedback, feedbackComposeCard } from "./product-feedback.ts";
 import { usageCardBody } from "./usage-card.ts";
 import { capabilityRow } from "./capability-rows.ts";
 import { instantWords, scheduleWords, scheduleZone } from "../schedule-words.ts";
+import { terminalCard } from "../terminal-tools.ts";
 import { queryCapabilityGraph } from "../capability-graph.ts";
 import { boundProjectRequest } from "../scheduled-project-scope.ts";
 
@@ -40,7 +45,7 @@ import { boundProjectRequest } from "../scheduled-project-scope.ts";
  */
 
 type Locale = "vi" | "en";
-type SlashServices = Pick<NodeServices, "runtime" | "conductor" | "serviceHost" | "skills" | "extensions" | "codingAgents" | "search" | "turnControl" | "providerAuth" | "currentModel" | "feedbackGithub" | "widgetDev" | "model" | "modelCatalogue" | "usage" | "projects">;
+type SlashServices = Pick<NodeServices, "runtime" | "conductor" | "serviceHost" | "skills" | "extensions" | "codingAgents" | "search" | "turnControl" | "providerAuth" | "currentModel" | "feedbackGithub" | "widgetDev" | "model" | "modelCatalogue" | "usage" | "projects" | "terminals">;
 
 export interface SlashCommandAnswer {
   text: string;
@@ -76,6 +81,8 @@ const NOTES: Record<SlashCommand, Record<Locale, string>> = {
   usage: { vi: "Xem mức dùng và giới hạn của nhà cung cấp", en: "See usage and provider limits" },
   policy: { vi: "Xem và thu hồi các quyền đã nhớ", en: "See and revoke remembered permissions" },
   improvements: { vi: "Xem việc gì hay trục trặc và nên đổi gì", en: "See what keeps going wrong and what might help" },
+  terminal: { vi: "Mở terminal trong cuộc trò chuyện: /terminal <thư mục>", en: "Open a terminal in the conversation: /terminal <folder>" },
+  voice: { vi: "Bật giọng nói", en: "Start voice" },
   capabilities: { vi: "Xem thứ gì đang có có thể giúp: /capabilities lịch", en: "See what is here that could help: /capabilities calendar" },
 };
 
@@ -95,7 +102,8 @@ export function slashCommandBlocks(answer: SlashCommandAnswer): MessageBlock[] {
 export async function answerSlashCommand(
   services: SlashServices,
   principal: Principal,
-  input: { conversationId: string; typed: TypedSlashCommand; at: () => Instant } & PageNow,
+  /** `origin` is who the words came from; absent reads as not the person, so nothing that needs them runs. */
+  input: { conversationId: string; typed: TypedSlashCommand; at: () => Instant; origin?: TurnOrigin } & PageNow,
 ): Promise<SlashCommandAnswer> {
   const deps = { db: services.runtime.db, now: input.at };
   const principalId = services.runtime.identity.ownerPrincipalId;
@@ -226,7 +234,10 @@ export async function answerSlashCommand(
     case "library":
     case "inbox":
     case "memory":
+    case "voice":
       return appIntentAnswer(services, input, locale);
+    case "terminal":
+      return terminalAnswer(services, input, say);
     case "model":
       return modelAnswer(services, argument, say, card);
     case "usage": {
@@ -276,6 +287,28 @@ function appIntentAnswer(
       // carry out, so it says so rather than claiming the screen changed.
       return { text: appIntentNotUnderstood(locale) };
   }
+}
+
+/**
+ * `/terminal`: a shell of the person's own, drawn in the conversation by the same host card `POST /terminals` writes.
+ * Opening one runs nothing, so no policy decides it; what keeps it theirs is that only their own words open it.
+ */
+async function terminalAnswer(
+  services: SlashServices,
+  input: { conversationId: string; typed: TypedSlashCommand; origin?: TurnOrigin },
+  say: Say,
+): Promise<SlashCommandAnswer> {
+  if (input.origin !== "person") {
+    return { text: say("Chỉ chính bạn mới mở được terminal. Chưa mở gì.", "Only you can open a terminal. Nothing was opened.") };
+  }
+  const named = input.typed.argument.replace(/^~(?=$|[\\/])/u, homedir());
+  const cwd = named === "" ? homedir() : resolve(homedir(), named);
+  const opened = await services.terminals.open({ cwd, conversationId: input.conversationId });
+  if (!opened.ok) {
+    return { text: say(`Không mở được terminal: ${opened.reason}`, `Couldn't open a terminal: ${opened.reasonEn}`) };
+  }
+  const card = terminalSessionCardSchema.parse(terminalCard(services.conductor.newId, opened.info, {}));
+  return { text: say("Đã mở terminal trong cuộc trò chuyện.", "Opened a terminal in the conversation."), extraBlocks: [card as MessageBlock] };
 }
 
 /**

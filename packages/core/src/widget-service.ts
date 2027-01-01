@@ -1204,12 +1204,36 @@ export function unpinInstance(deps: WidgetDeps, input: { conversationId: string;
   return Number(result.changes) > 0;
 }
 
+/**
+ * Opens a pin as a live view, or puts it back on the shelf. The pin itself, its place and its refresh stay.
+ *
+ * A pin opened from the shelf is stored as `shelf-open`, so whichever screen closes it, and whenever, knows to put it
+ * back rather than unpin it. A pin that was made already expanded exists only for its view and stays `expanded`.
+ */
+export function setPinDisplayMode(
+  deps: WidgetDeps,
+  input: { conversationId: string; pinId: string; displayMode: "compact" | "expanded" },
+): boolean {
+  const result = deps.db
+    .prepare(
+      `UPDATE pins SET display_mode = CASE
+         WHEN ? = 'compact' THEN 'compact'
+         WHEN display_mode = 'compact' THEN 'shelf-open'
+         ELSE display_mode END
+       WHERE pin_id = ? AND conversation_id = ?`,
+    )
+    .run(input.displayMode, input.pinId, input.conversationId);
+  return Number(result.changes) > 0;
+}
+
 export interface PinSummary {
   pinId: string;
   instanceId: string;
   displayMode: "compact" | "expanded";
   position: number;
   refreshPolicy: "on-open" | "bounded-interval" | "manual";
+  /** Present on an expanded pin that was opened from the shelf, which closing returns it to. */
+  fromShelf?: true;
 }
 
 export function listPinsForConversation(deps: WidgetDeps, conversationId: string): PinSummary[] {
@@ -1230,7 +1254,8 @@ export function listPinsForConversation(deps: WidgetDeps, conversationId: string
   return rows.map((row) => ({
     pinId: row.pin_id,
     instanceId: row.instance_id,
-    displayMode: row.display_mode as PinSummary["displayMode"],
+    displayMode: row.display_mode === "shelf-open" ? "expanded" : (row.display_mode as PinSummary["displayMode"]),
+    ...(row.display_mode === "shelf-open" ? { fromShelf: true as const } : {}),
     position: Number(row.position),
     refreshPolicy: row.refresh_policy as PinSummary["refreshPolicy"],
   }));

@@ -271,7 +271,7 @@ describe("when the pseudo-terminal cannot load", () => {
   it("says why instead of opening something that is not a terminal", async () => {
     const unavailable = createTerminalRegistry({
       dataDir: dir,
-      loadPty: async () => ({ ok: false, reason: "không có node-pty" }),
+      loadPty: async () => ({ ok: false, reason: "không có node-pty", reasonEn: "no node-pty" }),
     });
     expect(await unavailable.availability()).toEqual({ ok: false, reason: "không có node-pty" });
     const opened = await unavailable.open({ cwd: dir });

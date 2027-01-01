@@ -193,12 +193,12 @@ export function createBrowserTaskTool(deps: BrowserTaskToolDeps): ToolDefinition
       // A task only a tool can do is not started on models that are all stated unable to call one. Unknown goes ahead.
       if ((await dispatcher.workersCallTools()) === false) {
         const sentence = NO_TOOL_CAPABLE_MODEL[deps.language?.() ?? "vi"];
-        return {
-          isError: true as const,
-          text:
-            "Not started: the model catalogue states that no model this node could run the task on can call tools, so " +
+        return refused(
+          "NO_TOOL_CAPABLE_MODEL",
+          "Not started: the model catalogue states that no model this node could run the task on can call tools, so " +
             `none of them could use the browser. No task was created. Tell the person, in these words: ${sentence}`,
-        };
+          "Say that sentence and stop.",
+        );
       }
       let said: string;
       try {
@@ -213,10 +213,7 @@ export function createBrowserTaskTool(deps: BrowserTaskToolDeps): ToolDefinition
       // it, on the task's origin, and must be exactly what the goal names — a goal read differently is refused.
       const goal = `${checked.goal}${BROWSER_GOAL_ADDRESSES}${checked.urls.map((url) => url.href).join(" ")}`;
       if (goal.length > MAX_TASK_GOAL_CHARS) {
-        return {
-          isError: true as const,
-          text: `Not started: the request and its addresses come to more than ${String(MAX_TASK_GOAL_CHARS)} characters; shorten the goal.`,
-        };
+        return refused("GOAL_TOO_LONG", `Not started: the request and its addresses come to more than ${String(MAX_TASK_GOAL_CHARS)} characters; shorten the goal.`, "Shorten the goal and call again.");
       }
       if (!sameSites(browserTaskOrigins(goal), checked.sites)) {
         return refused("ADDRESS_MISMATCH", "Not started: the addresses could not be read back from the task the same way they were checked.", "Write the addresses out plainly and call again.");
