@@ -631,6 +631,8 @@ export interface AutomationInput {
   allowSelfTriggered?: boolean;
   /** The longest one run of a task this node runs may take. Set only here; an edit keeps it. */
   maxWallClockMs?: number;
+  /** The most model tokens one run of a task this node runs may use. Set only here; an edit keeps it. */
+  maxTokens?: number;
   /**
    * External channels told how each run ended. Set only here, never by an edit. The caller has already established that
    * the owner asked for it: naming a channel puts it, and the `communication` effect, in the envelope.
@@ -729,11 +731,15 @@ export function createAutomation(
     };
   }
   // Derived after validation, so only a well-formed action is ever looked up on disk.
-  const limit = input.maxWallClockMs;
-  if (limit !== undefined && (parsed.data.do.kind !== "task" || parsed.data.do.executor !== undefined)) {
-    return { ok: false, code: "AUTOMATION_INVALID", message: "a time limit per run is kept here only for a task this node runs" };
+  const budget: NonNullable<ExecutionEnvelope["budget"]> = {
+    ...(input.maxWallClockMs === undefined ? {} : { maxWallClockMs: input.maxWallClockMs }),
+    ...(input.maxTokens === undefined ? {} : { maxTokens: input.maxTokens }),
+  };
+  const limited = Object.keys(budget).length > 0;
+  if (limited && (parsed.data.do.kind !== "task" || parsed.data.do.executor !== undefined)) {
+    return { ok: false, code: "AUTOMATION_INVALID", message: "a limit per run is kept here only for a task this node runs" };
   }
-  const reach = intentEnvelope(deps.nodeId, parsed.data.do, limit === undefined ? undefined : { maxWallClockMs: limit });
+  const reach = intentEnvelope(deps.nodeId, parsed.data.do, limited ? budget : undefined);
   const channels = input.channelDelivery ?? [];
   const targets: DeliveryTarget[] = [
     ...(input.inboxDelivery === undefined ? [] : [{ kind: "inbox" as const, on: input.inboxDelivery }]),

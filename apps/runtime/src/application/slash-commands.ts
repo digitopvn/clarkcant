@@ -625,12 +625,14 @@ const DELIVERY_WORDS = {
 /** The run time limit and the Inbox narrowing kept on an automation, in words. */
 function limitWords(intent: PersistentIntent, locale: Locale, say: Say): string[] {
   const limit = intent.do.kind === "task" ? intent.envelope?.budget?.maxWallClockMs : undefined;
+  const tokens = intent.do.kind === "task" ? intent.envelope?.budget?.maxTokens : undefined;
   const inbox = intent.envelope?.deliveryTargets?.find((target) => target.kind === "inbox");
   // Failures and questions always reach the Inbox, so they are said whatever was chosen.
   const chosen = (["succeeded", "report"] as const).filter((on) => inbox?.on.includes(on)).map((on) => DELIVERY_WORDS[on][locale]);
   const kept = new Intl.ListFormat(locale, { type: "conjunction" }).format([...chosen, say("lỗi", "failures"), say("câu hỏi", "questions")]);
   return [
     ...(limit === undefined ? [] : [say(`Mỗi lượt dừng sau ${String(limit / 60_000)} phút`, `Each run stops after ${String(limit / 60_000)} min`)]),
+    ...(tokens === undefined ? [] : [say(`Mỗi lượt dùng tối đa ${tokens.toLocaleString("vi")} token`, `Each run uses at most ${tokens.toLocaleString("en")} tokens`)]),
     ...(inbox === undefined ? [] : [say(`Hộp thư chỉ nhận ${kept}`, `Inbox gets only ${kept}`)]),
   ];
 }

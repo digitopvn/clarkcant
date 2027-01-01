@@ -1592,7 +1592,9 @@ is told without being offered the decision. Pausing or removing the automation w
 `revoke` (`grantId`, `reason`), which only the grant's sender can send. A per-run time limit given when the automation
 is set up (`maxMinutesPerRun`) travels as the grant's `budget.maxWallClockMs`, and the receiver stops a run when it
 runs out; a grant's `maxRuns` and `maxTokens` are held the same way. A task automation this node runs takes the same
-limit: it is kept in the intent's envelope, given to each run's task, and the worker is stopped when it runs out.
+limit: it is kept in the intent's envelope, given to each run's task, and the worker is stopped when it runs out. A
+per-run token limit (`maxTokensPerRun`, 1,000 to 10,000,000) is kept the same way and travels as `budget.maxTokens`;
+a run that goes over it is stopped and not accepted.
 
 A message can carry what the person picked after `/` or `@` in the composer as `references`: `{ "version": 1,
 "items": [...] }`, at most 8, each one of `skill { skillId, source, revision }`, `project { projectId }`,

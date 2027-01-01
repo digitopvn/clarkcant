@@ -198,6 +198,21 @@ describe("the envelope a standing task is held to", () => {
     expect(prepareIntentRun(deps(), run).kind).toBe("parked");
   });
 
+  it("gives each run's task the token limit it was set up with, and refuses one on a reminder", () => {
+    mkdirSync(join(root, "given"));
+    const made = createAutomation(deps(), {
+      principalId: PRINCIPAL, conversationId: "conv_1", summary: "s", schedule, do: task(join(root, "given")), maxTokens: 50_000,
+    });
+    if (!made.ok) throw new Error(made.message);
+    expect(made.intent.envelope?.budget).toEqual({ maxTokens: 50_000 });
+    const run = due();
+    expect(prepareIntentRun(deps(), run).kind).toBe("parked");
+    expect(getTask(db, run.taskId)?.budget).toEqual({ maxTokens: 50_000, maxDelegationDepth: 0 });
+    expect(createAutomation(deps(), {
+      principalId: PRINCIPAL, conversationId: "conv_1", summary: "s", schedule, do: { kind: "remind", message: "x" }, maxTokens: 50_000,
+    })).toMatchObject({ ok: false, code: "AUTOMATION_INVALID" });
+  });
+
   it("lets a time-limited task be edited into a reminder, which is past no limit", () => {
     mkdirSync(join(root, "given"));
     const made = createAutomation(deps(), {
