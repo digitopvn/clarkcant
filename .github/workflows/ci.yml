@@ -346,6 +346,9 @@ jobs:
             args+=("$spec")
           done
           pnpm test:e2e "${args[@]}"
+          # `classic` stays a layout a person can choose, so the same journeys run on it after the default one. A
+          # classic run leaves the stage-* journeys out, so chosen specs that are all stage ones have nothing to run.
+          CC_E2E_LAYOUT=classic pnpm test:e2e "${args[@]}" --pass-with-no-tests
 
       # A failure on the runner is otherwise known only by its message: the trace, screenshot and page snapshot of
       # each failed attempt are what show what the page was doing when it failed.
