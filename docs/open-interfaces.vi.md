@@ -2021,6 +2021,8 @@ bao giờ xuất hiện trong kết quả tìm kiếm: một lần cài có `sou
 và `POST /packages/approvals/{id}/decision` với `granted` trả `409 DIRECTORY_SOURCE_CHANGED` khi lúc đó một nguồn khác
 đã sở hữu listing. Một listing từ marketplace được cài qua đúng những bước kiểm tra như listing từ file.
 
+Quyết định đó còn có thể nêu `candidateId`, một trong các phương án mà câu hỏi đưa ra, và `scope` (`once` là mặc định, `task` hoặc `standing`). `GET /packages/consents` liệt kê các lần đồng ý `task` và `standing` còn hiệu lực, và `POST /packages/consents/{consentId}/revoke` thu hồi một lần ([khoảng trống khả năng](adaptive-substrate.vi.md)).
+
 **Kết quả theo gói, và những gì đã cài.** Một lần tìm không có `packageId` khớp theo gói chứ không theo phiên bản: tối
 đa 10 gói, mỗi gói kèm các phiên bản được liệt kê, mới nhất trước, trong phạm vi 50 dòng. Card hiển thị một dòng cho mỗi
 gói và nguồn, gập các phiên bản khác bên dưới, và đọc `GET /packages` để nói node đã có gì: khi card được vẽ, sau khi

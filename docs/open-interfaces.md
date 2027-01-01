@@ -2000,6 +2000,8 @@ the listing when the person was asked, and `POST /packages/approvals/{id}/decisi
 `409 DIRECTORY_SOURCE_CHANGED` when another source owns it by then. A listing from a marketplace installs through
 exactly the same checks as one from a file.
 
+That decision may also name `candidateId`, one of the alternatives the question offered, and `scope` (`once`, the default, `task` or `standing`). `GET /packages/consents` lists the `task` and `standing` yeses still in force, and `POST /packages/consents/{consentId}/revoke` takes one back ([capability gaps](adaptive-substrate.md)).
+
 **Results by package, and what is installed.** A search without `packageId` matches packages rather than versions: at
 most 10 packages, each with its listed versions newest first, within 50 rows. The card shows one row per package and
 source, folds the other versions under it, and reads `GET /packages` to say what this node already has: when the card is

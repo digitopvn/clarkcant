@@ -218,7 +218,7 @@ export const installPackageBody = z.looseObject({
   sourceId: z.string().max(120).optional(),
   requestedCapabilityRefs: z.array(z.string()).optional(),
 });
-export const installDecisionBody = z.looseObject({ decision, digest: z.string().min(1) });
+export const installDecisionBody = z.looseObject({ decision, digest: z.string().min(1), candidateId: z.string().min(1).optional(), scope: z.enum(["once", "task", "standing"]).optional() });
 export const turnOffInstructionsBody = z.looseObject({ packageId: z.string().min(1), project: z.string().min(1) });
 export const widgetDevPlaceBody = z.strictObject({
   conversationId: z.string().min(1).max(200),
