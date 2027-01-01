@@ -1,0 +1,194 @@
+{
+  "name": "authority",
+  "description": "A model or page cannot state context, results, tasks or approvals, and another session's frame is not taken.",
+  "frames": [
+    {
+      "frame": {
+        "protocol": "clark.realtime",
+        "version": 1,
+        "sessionId": "s1",
+        "eventId": "e1",
+        "seq": 1,
+        "source": "host",
+        "type": "session.open",
+        "payload": {
+          "versions": [
+            1
+          ],
+          "capabilities": [
+            "audio",
+            "video",
+            "transcript",
+            "context",
+            "tools",
+            "tasks",
+            "approval"
+          ]
+        }
+      },
+      "expect": "accepted"
+    },
+    {
+      "frame": {
+        "protocol": "clark.realtime",
+        "version": 1,
+        "sessionId": "s1",
+        "eventId": "e2",
+        "seq": 1,
+        "source": "provider",
+        "type": "session.ready",
+        "payload": {
+          "version": 1,
+          "capabilities": [
+            "audio",
+            "video",
+            "transcript",
+            "context",
+            "tools",
+            "tasks",
+            "approval"
+          ]
+        }
+      },
+      "expect": "accepted"
+    },
+    {
+      "frame": {
+        "protocol": "clark.realtime",
+        "version": 1,
+        "sessionId": "s1",
+        "eventId": "e3",
+        "seq": 2,
+        "source": "provider",
+        "type": "context.update",
+        "payload": {
+          "revision": 1,
+          "ttlMs": 10000,
+          "items": []
+        }
+      },
+      "expect": "wrong_source"
+    },
+    {
+      "frame": {
+        "protocol": "clark.realtime",
+        "version": 1,
+        "sessionId": "s1",
+        "eventId": "e4",
+        "seq": 3,
+        "source": "provider",
+        "type": "approval.decision",
+        "payload": {
+          "approvalId": "a1",
+          "digest": "d1",
+          "decision": "granted"
+        }
+      },
+      "expect": "wrong_source"
+    },
+    {
+      "frame": {
+        "protocol": "clark.realtime",
+        "version": 1,
+        "sessionId": "s1",
+        "eventId": "e5",
+        "seq": 4,
+        "source": "provider",
+        "type": "tool.result",
+        "payload": {
+          "callId": "c1",
+          "outcome": "ok"
+        }
+      },
+      "expect": "wrong_source"
+    },
+    {
+      "frame": {
+        "protocol": "clark.realtime",
+        "version": 1,
+        "sessionId": "s1",
+        "eventId": "e6",
+        "seq": 1,
+        "source": "client",
+        "type": "task.result",
+        "payload": {
+          "taskId": "t1",
+          "revision": 1,
+          "outcome": "done"
+        }
+      },
+      "expect": "wrong_source"
+    },
+    {
+      "frame": {
+        "protocol": "clark.realtime",
+        "version": 1,
+        "sessionId": "s2",
+        "eventId": "e7",
+        "seq": 2,
+        "source": "host",
+        "type": "context.update",
+        "payload": {
+          "revision": 1,
+          "ttlMs": 10000,
+          "items": []
+        }
+      },
+      "expect": "wrong_session"
+    },
+    {
+      "frame": {
+        "protocol": "clark.realtime",
+        "version": 1,
+        "sessionId": "s1",
+        "eventId": "e8",
+        "seq": 3,
+        "source": "host",
+        "type": "approval.request",
+        "payload": {
+          "approvalId": "a1",
+          "digest": "d1"
+        }
+      },
+      "expect": "accepted"
+    },
+    {
+      "frame": {
+        "protocol": "clark.realtime",
+        "version": 1,
+        "sessionId": "s1",
+        "eventId": "e9",
+        "seq": 4,
+        "source": "host",
+        "type": "approval.decision",
+        "payload": {
+          "approvalId": "a1",
+          "digest": "d2",
+          "decision": "granted"
+        }
+      },
+      "expect": "conflict"
+    },
+    {
+      "frame": {
+        "protocol": "clark.realtime",
+        "version": 1,
+        "sessionId": "s1",
+        "eventId": "e10",
+        "seq": 5,
+        "source": "host",
+        "type": "approval.decision",
+        "payload": {
+          "approvalId": "a1",
+          "digest": "d1",
+          "decision": "denied"
+        }
+      },
+      "expect": "accepted"
+    }
+  ],
+  "final": {
+    "contextRevision": 0,
+    "calls": {}
+  }
+}
