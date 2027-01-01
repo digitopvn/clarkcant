@@ -326,7 +326,8 @@ ${S} .cc-onstage-ref-mark {
   /* The shelf shares its cell with an open view, whose close button is in the same line: only the pins take a press. */
   ${OPEN} .cc-body > .cc-pins { pointer-events: none; }
   ${OPEN} .cc-body > .cc-pins > * { pointer-events: auto; }
-  ${OPEN} .cc-body > .cc-canvas { grid-column: 1; grid-row: 1 / -1; inset: 0; border: 0; }
+  /* Both grid lines: a placed box with no end line reaches the window's edge, over the drawer and what it says. */
+  ${OPEN} .cc-body > .cc-canvas { grid-column: 1 / 2; grid-row: 1 / -1; inset: 0; border: 0; }
   ${OPEN}[data-canvas-open="beside"] .cc-body { padding-inline-end: 16px; }
   /* The voice bar stands where the drawer's composer is. */
   ${OPEN} .cc-voice-scrim[data-voice-collapsed="true"] { justify-content: flex-end; }
