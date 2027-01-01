@@ -272,7 +272,7 @@ The host works out recurring weaknesses from its own records when asked, for its
 
 | Method | Path | Result |
 |---|---|---|
-| GET | `/improvements` | `{ version, checkedAt, windowDays, hypotheses }`, at most 10. Each has its `signal`, `subject`, `evidence` (`count` of `total`, from, to, at most 10 record ids), `confidence` (how much evidence), `finding` and `proposedChange`. |
+| GET | `/improvements` | `{ version, checkedAt, windowDays, hypotheses, dismissed }`, at most 10; `dismissed` counts findings the owner hid with `/improvements dismiss <id>`. Each has its `signal`, `subject`, `evidence` (`count` of `total`, from, to, at most 10 record ids), `confidence` (how much evidence), `finding` and `proposedChange`. |
 
 The signals and their thresholds are in [adaptive-substrate.md](adaptive-substrate.md).
 
@@ -2474,9 +2474,9 @@ Skills kept under versions, for the node's owner. Changes are person-only: MCP, 
 | Method | Path | Answer |
 | --- | --- | --- |
 | GET | `/skill-revisions` | `{ skills }`: the revision in use, any trial, the revision last undone and the candidates with the reach each adds. |
-| POST | `/skill-revisions` | `{ action, skillName, … }` with `action` one of `track`, `propose` (`content`), `evaluate` (`revisionId`, `suite`), `try` and `promote` (`revisionId`, `consentedReach`), `stop-trial`, `rollback`, `report-failure`. Answers `{ skill, revisionId?, verdict? }`, or 409 with the reason. |
+| POST | `/skill-revisions` | `{ action, skillName, … }` with `action` one of `track`, `read`, `draft` (`hypothesisId?`), `propose` (`content`), `evaluate` (`revisionId`, `suite`), `try` and `promote` (`revisionId`, `consentedReach`), `stop-trial`, `rollback`, `report-failure`. Answers `{ skill, revisionId?, verdict?, content?, suite?, results? }`, or 409 with the reason. |
 
-A suite is `{ suiteId, cases: [{ caseId, input, checks: [{ kind: "includes" | "excludes", text }] }] }` with 3 to 50 cases. `evaluate` makes two model calls per case and answers when they finish; an emergency stop ends it. Each skill lists `evaluationSpend` (`tokens`, `costUsd`).
+A suite is `{ suiteId, cases: [{ caseId, input, checks: [{ kind: "includes" | "excludes", text }] }] }` with 3 to 50 cases. `evaluate` makes two model calls per case and answers when they finish; an emergency stop ends it. `read` answers the text in use. `draft` asks the node's model for a new text and cases, keeps the text as an untested candidate and answers both; the file's header is never the model's. Each skill lists `evaluationSpend` (`tokens`, `costUsd`).
 
 ## MCP
 

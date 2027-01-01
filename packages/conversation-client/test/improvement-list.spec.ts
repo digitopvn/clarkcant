@@ -13,6 +13,7 @@ describe("ImprovementListView", () => {
       version: 1,
       checkedAt: "2026-12-31T00:00:00.000Z" as never,
       windowDays: 30,
+      dismissed: 0,
       hypotheses: [{ hypothesisId: "a", finding: "Found this", proposedChange: "Try that" } as never],
     });
     expect(html).toContain("Found this");
@@ -24,7 +25,7 @@ describe("ImprovementListView", () => {
     const html = renderToStaticMarkup(createElement(ImprovementListView, {
       t: (key) => key,
       answer: {
-        version: 1, checkedAt: "2026-12-31T00:00:00.000Z" as never, windowDays: 30,
+        version: 1, checkedAt: "2026-12-31T00:00:00.000Z" as never, windowDays: 30, dismissed: 0,
         hypotheses: [{ hypothesisId: "a", finding: "Found this", proposedChange: "Try that" } as never],
       },
       onStart: () => undefined,
@@ -33,9 +34,23 @@ describe("ImprovementListView", () => {
     expect(html).not.toContain("/improvements work");
   });
 
+  it("offers Dismiss, and shows dismissed ones again", () => {
+    const html = renderToStaticMarkup(createElement(ImprovementListView, {
+      t: (key) => key,
+      answer: {
+        version: 1, checkedAt: "2026-12-31T00:00:00.000Z" as never, windowDays: 30, dismissed: 2,
+        hypotheses: [{ hypothesisId: "a", finding: "Found this", proposedChange: "Try that" } as never],
+      },
+      onDismiss: () => undefined,
+      onRestore: () => undefined,
+    }));
+    expect(html).toContain("commandCard.improvements.dismiss");
+    expect(html).toContain("commandCard.improvements.restore");
+  });
+
   it("says when it could not read, and when there is nothing", () => {
     expect(draw("failed")).toContain("commandCard.improvements.failed");
-    expect(draw({ version: 1, checkedAt: "2026-12-31T00:00:00.000Z" as never, windowDays: 30, hypotheses: [] })).toContain(
+    expect(draw({ version: 1, checkedAt: "2026-12-31T00:00:00.000Z" as never, windowDays: 30, dismissed: 0, hypotheses: [] })).toContain(
       "commandCard.improvements.none",
     );
   });

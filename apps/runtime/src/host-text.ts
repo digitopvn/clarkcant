@@ -447,6 +447,10 @@ export interface HostText {
   /** A standing request's run, told to a channel its envelope names, and what is said here when that fails. */
   delivery: {
     message: (status: EndedRunStatus, summary: string) => string;
+    /** The card for a send the policy asks about. The exact words are shown under it. */
+    approval: (provider: string, summary: string) => string;
+    /** The receipt once the person has answered that card. */
+    released: (outcome: "sent" | "not-sent" | "unknown" | "no-longer-due" | "refused", provider: string) => string;
     problemTitle: string;
     problem: (provider: string, summary: string, problem: DeliveryProblem, count: number) => string;
   };
@@ -1143,6 +1147,15 @@ const VI: HostText = {
       }[status];
       return `Clark — ${summary === "" ? "một việc tự động" : `“${summary}”`} ${said}. Mở ClarkCant để xem.`;
     },
+    approval: (provider, summary) => `Gửi một dòng báo cáo của “${summary}” sang ${provider}? Nội dung sẽ gửi nằm bên dưới.`,
+    released: (outcome, provider) =>
+      ({
+        sent: `Đã gửi sang ${provider}.`,
+        "not-sent": `Đã duyệt nhưng ${provider} chưa nhận được.`,
+        unknown: `Đã giao cho ${provider} nhưng không có xác nhận; Clark không gửi lại.`,
+        "no-longer-due": "Không gửi: yêu cầu hoặc kênh đã thay đổi, hoặc cài đặt giờ không cho phép.",
+        refused: "Đã từ chối: không có gì được gửi.",
+      })[outcome],
     problemTitle: "Chưa báo được sang kênh",
     problem: (provider, summary, problem, count) => {
       const about = `Báo cáo của “${summary}” sang ${provider}`;
@@ -1744,6 +1757,15 @@ const EN: HostText = {
       }[status];
       return `Clark: ${summary === "" ? "an automation" : `“${summary}”`} ${said}. Open ClarkCant to see it.`;
     },
+    approval: (provider, summary) => `Send a status line for “${summary}” to ${provider}? The exact words are below.`,
+    released: (outcome, provider) =>
+      ({
+        sent: `Sent to ${provider}.`,
+        "not-sent": `Approved, but ${provider} did not receive it.`,
+        unknown: `Handed to ${provider} with no confirmation; Clark will not send it again.`,
+        "no-longer-due": "Not sent: the request or channel changed, or your settings no longer allow it.",
+        refused: "Refused: nothing was sent.",
+      })[outcome],
     problemTitle: "A channel was not told",
     problem: (provider, summary, problem, count) => {
       const about = `The ${provider} message about “${summary}”`;

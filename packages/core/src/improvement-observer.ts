@@ -35,6 +35,8 @@ export const IMPROVEMENT_THRESHOLDS: Readonly<Record<ImprovementSignal, { count:
   "tool-failed": { count: 3, total: 5, share: 0.3 },
   "tool-outcome-unknown": { count: 3, total: 5, share: 0.3 },
   "approval-repeated": { count: 5, total: 5, share: 0.8 },
+  "approval-refused": { count: 3, total: 3, share: 0.6 },
+  "skill-failed": { count: 2, total: 3, share: 0.3 },
 };
 
 function confidenceOf(count: number, total: number): ImprovementHypothesis["confidence"] {
@@ -53,7 +55,7 @@ export function proposeImprovements(tallies: readonly ImprovementTally[], window
       hypothesisId: `${signal}:${tally.subjectId}`,
       signal,
       subject: {
-        kind: signal.startsWith("assistant-") ? "assistant" : "tool",
+        kind: signal.startsWith("assistant-") ? "assistant" : signal.startsWith("skill-") ? "skill" : "tool",
         id: tally.subjectId,
         label: tally.subjectLabel.slice(0, 300),
       },

@@ -23,4 +23,18 @@ describe("the model loading a skill by its file", () => {
     expect(run("edit", false)).toBeUndefined();
     expect(run("read", false, resolve("/skills/review/notes.md"))).toBeUndefined();
   });
+
+  it("counts a shell command that only prints the file, and none that writes it", () => {
+    const shell = (command: string, toolName = "bash") => {
+      const track = skillReadTracker(resolve("/work"), () => [{ name: "review", filePath: FILE }]);
+      track({ type: "tool_execution_start", toolName, toolCallId: "call_1", args: { command } });
+      return track({ type: "tool_execution_end", toolName, toolCallId: "call_1", isError: false });
+    };
+    expect(shell(`cat "${FILE}"`)).toEqual({ name: "review", path: FILE });
+    expect(shell(`head -n 20 ${FILE} | grep x`, "run_command")).toEqual({ name: "review", path: FILE });
+    expect(shell(`cat ${FILE} > /tmp/copy`)).toBeUndefined();
+    expect(shell(`sed -i s/a/b/ ${FILE}`)).toBeUndefined();
+    expect(shell(`rm ${FILE}`)).toBeUndefined();
+    expect(shell(`echo ${FILE}`)).toBeUndefined();
+  });
 });

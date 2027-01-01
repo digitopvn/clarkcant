@@ -16,7 +16,9 @@ export type ImprovementEvidenceSignal =
   | "assistant-needed-more"
   | "tool-failed"
   | "tool-outcome-unknown"
-  | "approval-repeated";
+  | "approval-repeated"
+  | "approval-refused"
+  | "skill-failed";
 
 /** How many of one subject's records there were, and how many of them showed the weakness. */
 export interface ImprovementTally {
@@ -95,6 +97,25 @@ export function improvementEvidence(
        FROM coding_agent_runs r
       WHERE r.node_id = ? AND r.state IN ('succeeded', 'failed') AND r.ended_at >= ?`;
 
+  /*
+   * Every time the person was asked about a tool permission the card offered to remember, however it ended: approved,
+   * refused, left to expire or withdrawn with its task. Only a question still open is not counted. A command's words may
+   * hold a secret, so commands are left out, and so is a tool that already has a permission in force (read once, not once
+   * per question).
+   */
+  const asked = (weak: string): string =>
+    `SELECT json_extract(o.document, '$.subject.capabilityRef') AS subject_id, NULL AS label,
+            a.approval_id AS ref, a.requested_at AS at, ${weak} AS weak
+       FROM approvals a
+       JOIN permission_grant_offers o ON o.approval_id = a.approval_id
+      WHERE o.principal_id = ? AND json_extract(o.document, '$.subject.kind') = 'capability'
+        AND a.requested_at >= ? AND (a.decision <> 'pending' OR a.expires_at <= ?)
+        AND json_extract(o.document, '$.subject.capabilityRef') NOT IN (
+              SELECT json_extract(document, '$.subject.capabilityRef') FROM permission_grants
+               WHERE principal_id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)
+                 AND json_extract(document, '$.subject.capabilityRef') IS NOT NULL)`;
+  const askedWith = [input.principalId, input.since, input.at, input.principalId, input.at];
+
   return [
     ...tallies(db, "assistant-failed", runs("r.state = 'failed'"), [input.nodeId, input.since]),
     ...tallies(
@@ -123,26 +144,19 @@ export function improvementEvidence(
         WHERE executor_node_id = ? AND state IN ('confirmed', 'failed', 'unknown') AND prepared_at >= ?`,
       [input.nodeId, input.since],
     ),
-    /*
-     * Every time the person was asked about a tool permission the card offered to remember, however it ended: approved,
-     * not approved, left to expire or withdrawn with its task. Only a question still open is not counted. A command's
-     * words may hold a secret, so commands are left out, and so is a tool that already has a permission in force (read
-     * once, not once per question).
-     */
+    ...tallies(db, "approval-repeated", asked("a.decision = 'granted'"), askedWith),
+    // Only a "no" the person gave: a question left to expire says nothing about what they want.
+    ...tallies(db, "approval-refused", asked("a.decision = 'denied'"), askedWith),
+    // Uses of a revision on trial or in use, and whether the person said one went wrong. Named by the skill.
     ...tallies(
       db,
-      "approval-repeated",
-      `SELECT json_extract(o.document, '$.subject.capabilityRef') AS subject_id, NULL AS label,
-              a.approval_id AS ref, a.requested_at AS at, a.decision = 'granted' AS weak
-         FROM approvals a
-         JOIN permission_grant_offers o ON o.approval_id = a.approval_id
-        WHERE o.principal_id = ? AND json_extract(o.document, '$.subject.kind') = 'capability'
-          AND a.requested_at >= ? AND (a.decision <> 'pending' OR a.expires_at <= ?)
-          AND json_extract(o.document, '$.subject.capabilityRef') NOT IN (
-                SELECT json_extract(document, '$.subject.capabilityRef') FROM permission_grants
-                 WHERE principal_id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)
-                   AND json_extract(document, '$.subject.capabilityRef') IS NOT NULL)`,
-      [input.principalId, input.since, input.at, input.principalId, input.at],
+      "skill-failed",
+      `SELECT s.skill_name AS subject_id, NULL AS label, o.ref AS ref, o.recorded_at AS at, o.failed = 1 AS weak
+         FROM skill_outcomes o
+         JOIN (SELECT canary_id AS subject_id, node_id, skill_name FROM skill_canaries
+               UNION ALL SELECT generation_id, node_id, skill_name FROM skill_generations) s ON s.subject_id = o.subject_id
+        WHERE s.node_id = ? AND o.recorded_at >= ?`,
+      [input.nodeId, input.since],
     ),
   ];
 }

@@ -277,7 +277,7 @@ Host tính các điểm yếu lặp lại từ bản ghi của chính nó khi đ
 
 | Method | Đường dẫn | Kết quả |
 |---|---|---|
-| GET | `/improvements` | `{ version, checkedAt, windowDays, hypotheses }`, tối đa 10. Mỗi mục có `signal`, `subject`, `evidence` (`count` trên `total`, from, to, tối đa 10 id bản ghi), `confidence` (lượng bằng chứng), `finding` và `proposedChange`. |
+| GET | `/improvements` | `{ version, checkedAt, windowDays, hypotheses, dismissed }`, tối đa 10; `dismissed` đếm số mục chủ máy đã ẩn bằng `/improvements dismiss <id>`. Mỗi mục có `signal`, `subject`, `evidence` (`count` trên `total`, from, to, tối đa 10 id bản ghi), `confidence` (lượng bằng chứng), `finding` và `proposedChange`. |
 
 Các dấu hiệu và ngưỡng nằm ở [adaptive-substrate.vi.md](adaptive-substrate.vi.md).
 
@@ -2500,9 +2500,9 @@ Các kỹ năng được giữ theo phiên bản, dành cho chủ node. Chỉ ng
 | Method | Path | Trả về |
 | --- | --- | --- |
 | GET | `/skill-revisions` | `{ skills }`: bản đang dùng, bản đang thử, bản bị hoàn lại gần nhất và các bản đề xuất kèm phạm vi mỗi bản thêm vào. |
-| POST | `/skill-revisions` | `{ action, skillName, … }` với `action` là `track`, `propose` (`content`), `evaluate` (`revisionId`, `suite`), `try` và `promote` (`revisionId`, `consentedReach`), `stop-trial`, `rollback`, `report-failure`. Trả `{ skill, revisionId?, verdict? }`, hoặc 409 kèm lý do. |
+| POST | `/skill-revisions` | `{ action, skillName, … }` với `action` là `track`, `read`, `draft` (`hypothesisId?`), `propose` (`content`), `evaluate` (`revisionId`, `suite`), `try` và `promote` (`revisionId`, `consentedReach`), `stop-trial`, `rollback`, `report-failure`. Trả `{ skill, revisionId?, verdict?, content?, suite?, results? }`, hoặc 409 kèm lý do. |
 
-Bộ ca có dạng `{ suiteId, cases: [{ caseId, input, checks: [{ kind: "includes" | "excludes", text }] }] }` với 3 đến 50 ca. `evaluate` gọi model hai lần cho mỗi ca và trả lời khi xong; dừng khẩn cấp sẽ kết thúc nó. Mỗi kỹ năng có `evaluationSpend` (`tokens`, `costUsd`).
+Bộ ca có dạng `{ suiteId, cases: [{ caseId, input, checks: [{ kind: "includes" | "excludes", text }] }] }` với 3 đến 50 ca. `evaluate` gọi model hai lần cho mỗi ca và trả lời khi xong; dừng khẩn cấp sẽ kết thúc nó. `read` trả văn bản đang dùng. `draft` nhờ model của node viết văn bản mới và các ca, giữ văn bản làm bản đề xuất chưa thử và trả cả hai; phần đầu tệp không bao giờ do model viết. Mỗi kỹ năng có `evaluationSpend` (`tokens`, `costUsd`).
 
 ## MCP
 

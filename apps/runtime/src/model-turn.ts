@@ -3730,6 +3730,8 @@ export async function createModelTurn(options: {
         if (providerFailed) throw new SpokenError(language() === "vi"
           ? "nhà cung cấp mô hình đã báo lỗi. Hãy thử lại hoặc chọn mô hình khác."
           : "the model provider reported an error. Retry or choose another model.");
+        // A skill a background run read counts as a use of it, as one read in a conversation does.
+        options.references?.useSkills?.(input.conversationId, undefined, [])(adapter.takeSkillLoads(handle.sessionId));
       } finally {
         signal?.removeEventListener("abort", onAbort);
         unsubscribe();

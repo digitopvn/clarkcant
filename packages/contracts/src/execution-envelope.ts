@@ -33,14 +33,16 @@ export const deliveryOutcomeSchema = z.enum(["succeeded", "failed", "needs-input
 export type DeliveryOutcome = z.infer<typeof deliveryOutcomeSchema>;
 
 /**
- * Where a result goes. The conversation the work was set up in, the inbox, this device's notifications, web push, or
- * an external channel through an account connection. A channel is named by connection and a target within it; being
- * connected is not enough, the envelope has to name it.
+ * What a standing request asks about where its results go, beyond the conversation it was set up in, which always gets
+ * every result. `inbox` narrows which routine outcomes leave an inbox entry, and so which OS and web notifications are
+ * drawn from it; `channel` adds a copy on an external channel through an account connection. A channel is named by
+ * connection and a target within it; being connected is not enough, the envelope has to name it.
+ *
+ * There is no `conversation` or `os-notification` target: neither has anything to choose, and a target nothing reads
+ * would be a setting that does nothing.
  */
 export const deliveryTargetSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("conversation"), on: z.array(deliveryOutcomeSchema).min(1).max(4) }),
   z.strictObject({ kind: z.literal("inbox"), on: z.array(deliveryOutcomeSchema).min(1).max(4) }),
-  z.strictObject({ kind: z.literal("os-notification"), on: z.array(deliveryOutcomeSchema).min(1).max(4) }),
   z.strictObject({ kind: z.literal("web-push"), on: z.array(deliveryOutcomeSchema).min(1).max(4) }),
   z.strictObject({
     kind: z.literal("channel"),

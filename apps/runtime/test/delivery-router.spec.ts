@@ -25,6 +25,7 @@ import { createChannelAdapterRegistry } from "../src/channels/channel-adapter-re
 import { startChannelService } from "../src/channels/channel-service.ts";
 import { bindChannelSpace, createExternalConnection } from "../src/channels/channel-setup.ts";
 import { IntentShape2 } from "../../../packages/contracts/src/api/shapes.ts";
+import { decideApprovalForNode } from "../src/routes/conversations.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import { taskDispatchReports } from "../src/task-reporting.ts";
 import { type FakeChannelAdapter, createFakeChannelAdapter } from "./fake-channel-adapter.ts";
@@ -327,6 +328,83 @@ describe("delivery of a standing request's result", () => {
     await tick();
     expect(adapter.sends).toEqual([]);
     expect(channelDeliveryReceiptsInState(services.runtime.db, "held")).toHaveLength(1);
+  });
+
+  const askBeforeSending = (): void => {
+    writeRegisteredPreference(
+      { db: services.runtime.db, now },
+      {
+        principalId: services.runtime.identity.ownerPrincipalId,
+        key: EXECUTION_POLICY_PREFERENCE_KEY,
+        value: { ...DEFAULT_EXECUTION_POLICY_CONFIG, rules: [{ effectCategory: "communication", decision: "ask" }] },
+        source: "user",
+      },
+    );
+  };
+
+  const heldCard = () => {
+    const card = latestMessages(services.runtime.db, CONVERSATION, 50)
+      .flatMap((message) => message.blocks)
+      .find((block) => block.type === "approval-card");
+    if (card?.type !== "approval-card") throw new Error("no approval card");
+    return card;
+  };
+
+  const decide = (decision: "granted" | "denied", digest = heldCard().operationDigest) =>
+    decideApprovalForNode(services, {
+      conversationId: CONVERSATION,
+      approvalId: heldCard().approvalId,
+      decision,
+      digest,
+      principal: {
+        principalId: services.runtime.identity.ownerPrincipalId,
+        kind: "user",
+        nodeId: services.runtime.identity.nodeId,
+      },
+      at: now(),
+    });
+
+  it("sends a held line once the person approves its card, and only once", async () => {
+    askBeforeSending();
+    await create(reminder([{ channel: bindingId, on: ["report"] }]));
+    clock += 61_000;
+    await tick();
+    await tick();
+    expect(adapter.sends).toEqual([]);
+    const card = heldCard();
+    expect(card.payload).toContain("Water the plants");
+    expect(card.payload).not.toContain("private reminder text");
+
+    expect(await decide("granted", "sha256:other")).toMatchObject({ ok: false, code: "APPROVAL_FORGED" });
+    expect(adapter.sends).toEqual([]);
+    expect(await decide("granted")).toEqual({ ok: true, outcome: "sent" });
+    expect(await decide("granted")).toMatchObject({ ok: false, code: "APPROVAL_ALREADY_DECIDED" });
+    await tick();
+    expect(adapter.sends).toHaveLength(1);
+    expect(adapter.sends[0]?.content.text).toBe((JSON.parse(card.payload ?? "{}") as { text: string }).text);
+    expect(channelDeliveryReceiptsInState(services.runtime.db, "sent")).toHaveLength(1);
+  });
+
+  it("never sends a held line the person refused", async () => {
+    askBeforeSending();
+    await create(reminder([{ channel: bindingId, on: ["report"] }]));
+    clock += 61_000;
+    await tick();
+    expect(await decide("denied")).toMatchObject({ ok: true });
+    await tick();
+    expect(adapter.sends).toEqual([]);
+    expect(channelDeliveryReceiptsInState(services.runtime.db, "refused")).toHaveLength(1);
+  });
+
+  it("does not send an approved line for a request paused since", async () => {
+    askBeforeSending();
+    await create(reminder([{ channel: bindingId, on: ["report"] }]));
+    clock += 61_000;
+    await tick();
+    const [intent] = listPersistentIntents(services.runtime.db, services.runtime.identity.ownerPrincipalId);
+    await call("update_automation", { intentId: intent!.intentId, change: "pause" });
+    expect(await decide("granted")).toEqual({ ok: true, outcome: "no-longer-due" });
+    expect(adapter.sends).toEqual([]);
   });
 
   it("does not let an edit of the work take up the communication the channel copy needed", async () => {

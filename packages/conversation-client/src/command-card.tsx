@@ -5,6 +5,7 @@ import { COMMAND_BADGE_PHASE, type CommandCard, type SurfacePhase, type SurfaceS
 import type { BlockActions, CommandActionState, FolderEntryReason } from "./blocks.tsx";
 import type { MessageKey } from "./i18n/messages.ts";
 import { ImprovementList } from "./improvement-list.tsx";
+import { SkillEditor } from "./skill-editor.tsx";
 import { AfterSignIn, ModelPicker } from "./model-picker.tsx";
 import { SignInPanel } from "./provider-sign-in-panel.tsx";
 import { LiveNote, PhaseBadge, phaseOf } from "./surface-status.tsx";
@@ -101,6 +102,8 @@ export function CommandCardBlock({
   // The picker is drawn from what the node holds now, so only a live card with the page's reads draws it.
   const picker = block.picker?.kind === "model" && live && actions?.readModelChoices !== undefined ? block.picker : undefined;
   const improvements = block.picker?.kind === "improvements" && live ? actions?.readImprovements : undefined;
+  const editor = block.picker?.kind === "skill-editor" && actions?.onSkillRevision !== undefined && live ? block.picker : undefined;
+  const revise = actions?.onSkillRevision;
   return (
     <section className="cc-card" data-owner="host" data-command={block.command} aria-label={block.title}>
       <header className="cc-card-head">
@@ -111,7 +114,15 @@ export function CommandCardBlock({
         {picker !== undefined && actions !== undefined ? (
           <ModelPicker t={t} pickerKey={`${block.cardId}/picker`} initialQuery={picker.query ?? ""} port={actions} />
         ) : improvements !== undefined ? (
-          <ImprovementList t={t} read={improvements} onStart={actions?.onStartImprovement} />
+          <ImprovementList
+            t={t}
+            read={improvements}
+            onStart={actions?.onStartImprovement}
+            onDismiss={actions?.onDismissImprovement}
+            onRestore={actions?.onRestoreImprovements}
+          />
+        ) : editor !== undefined && revise !== undefined ? (
+          <SkillEditor t={t} skillName={editor.skillName} hypothesisId={editor.hypothesisId} act={revise} />
         ) : block.rows.length === 0 ? (
           <p className="cc-list-subtitle">{block.empty ?? t("commandCard.empty")}</p>
         ) : (
