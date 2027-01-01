@@ -482,7 +482,8 @@ export function InboxPanel({
           settle({ tone: "failed", text: named(t("inbox.install.failed.changed")) });
           return;
         }
-        if (code === "APPROVAL_EXPIRED" || code === "APPROVAL_ALREADY_DECIDED") {
+        // Any refusal with a sentence of its own: "approved but not installed" is only for a yes that was recorded.
+        if (decideFailureCategory(cause) !== "ambiguous") {
           settleDecideFailure(cause, key);
           return;
         }

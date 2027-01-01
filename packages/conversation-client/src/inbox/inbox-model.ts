@@ -335,10 +335,12 @@ function unavailableReasonOf(cause: unknown): NoticeActionUnavailable | undefine
  * could not run by the code alone. Resolving "ambiguous" is `decideFailureMessageKey`'s job, once a fresh read says
  * whether the item is still waiting.
  */
-export type DecideFailureCategory = "expired" | "alreadyDecided" | "taskNotWaiting" | "taskNotFound" | "ambiguous";
+export type DecideFailureCategory = "stopped" | "expired" | "alreadyDecided" | "taskNotWaiting" | "taskNotFound" | "ambiguous";
 
 export function decideFailureCategory(cause: unknown): DecideFailureCategory {
   const code = gatewayErrorCode(cause);
+  // The node refuses before it records anything, so the request is still waiting.
+  if (code === "EMERGENCY_STOPPED") return "stopped";
   if (code === "APPROVAL_EXPIRED") return "expired";
   if (code === "APPROVAL_ALREADY_DECIDED") return "alreadyDecided";
   if (code === "TASK_NOT_WAITING") return "taskNotWaiting";
@@ -354,6 +356,7 @@ export function decideFailureCategory(cause: unknown): DecideFailureCategory {
  * already showed before this failure and nothing has disproved it.
  */
 export function decideFailureMessageKey(category: DecideFailureCategory, stillWaitingAfterRead: boolean | undefined): MessageKey {
+  if (category === "stopped") return "stopLatch.decideRefused";
   if (category === "expired") return "inbox.decideFailed.expired";
   if (category === "alreadyDecided") return "inbox.decideFailed.alreadyDecided";
   if (category === "taskNotWaiting") return "inbox.decideFailed.taskNotWaiting";

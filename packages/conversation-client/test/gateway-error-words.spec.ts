@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { GatewayError } from "../src/api.ts";
+import { CATALOGS } from "../src/i18n/messages.ts";
 import { sanitizeReason } from "../src/inbox/inbox-model.ts";
 import { refusalReason } from "../src/node-view-refusal.ts";
 
@@ -16,6 +17,12 @@ describe("what a person reads when the gateway refuses", () => {
     expect(words).toContain("đã thay đổi trên node");
     expect(words).not.toContain("stale");
     expect(words).not.toContain("REVISION_MISMATCH");
+  });
+
+  it("sends a person stopped by the emergency stop to Resume, not to a switch Settings does not have", () => {
+    const words = refusalReason(new GatewayError(409, "EMERGENCY_STOPPED", "resume first"), "vi");
+    expect(words).toContain(CATALOGS.vi["stopLatch.resume"]);
+    expect(words).not.toContain("Cài đặt");
   });
 
   it("keeps what the node explained for any other code, without the code", () => {

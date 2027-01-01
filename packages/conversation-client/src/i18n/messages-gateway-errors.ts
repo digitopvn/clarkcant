@@ -37,7 +37,7 @@ export const GATEWAY_ERRORS_VI: Readonly<Record<string, string>> = {
   APPROVAL_REQUIRED: "Việc này cần bạn duyệt trước khi chạy.",
   APPROVAL_FORGED: "Yêu cầu duyệt này không khớp với yêu cầu gốc nên bị từ chối. Chưa có gì chạy.",
   APPROVAL_PAYLOAD_UNREADABLE: "Không đọc được nội dung cần duyệt nên không duyệt được. Chưa có gì chạy.",
-  EMERGENCY_STOPPED: "Dừng khẩn cấp đang bật nên không có gì được chạy. Tắt nó trong Cài đặt rồi thử lại.",
+  EMERGENCY_STOPPED: "Đang dừng khẩn cấp nên việc này chưa được thực hiện. Bấm “Cho chạy lại” trên thanh báo đã dừng rồi thử lại.",
   REVISION_MISMATCH: "Nội dung này đã thay đổi trên node. Chưa có gì được ghi đè; hãy xem bản mới rồi thử lại.",
   DIGEST_MISMATCH: "Nội dung không khớp với bản đã được kiểm tra nên không được dùng.",
   IMAGE_TOO_LARGE: "Ảnh quá lớn.",
