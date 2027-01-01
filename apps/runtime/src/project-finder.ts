@@ -176,7 +176,7 @@ function isIgnored(name: string, ignores: ReadonlySet<string>): boolean {
 /** A backup copy (its manifest beside its database), or a folder a restore made inside a data folder. */
 function isDataCopy(path: string, entries: readonly { name: string }[]): boolean {
   const names = new Set(entries.map((entry) => entry.name));
-  if (names.has("node.sqlite") && names.has("manifest.json")) return true;
+  if (names.has("backup.sqlite") && names.has("manifest.json")) return true;
   const name = basename(path);
   return (name.startsWith("before-restore-") || name.startsWith("restoring-")) && existsSync(join(dirname(path), "node.sqlite"));
 }

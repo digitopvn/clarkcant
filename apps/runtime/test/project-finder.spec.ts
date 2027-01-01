@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { Instant } from "@clarkcant/contracts";
 import { managedRepositoryId } from "@clarkcant/project-work";
-import { listProjects, migrate, openDatabase, type Database } from "@clarkcant/storage";
+import { backUpDataFolder, listProjects, migrate, openDatabase, type Database } from "@clarkcant/storage";
 
 import { projectAliases } from "../src/project-aliases.ts";
 import {
@@ -131,15 +131,20 @@ describe("the scan", () => {
 
   it("does not offer the copies of projects kept inside a backup or set aside by a restore", async () => {
     const data = join(home, "data");
-    mkdirSync(join(data, "app", ".git"), { recursive: true });
-    writeFileSync(join(data, "node.sqlite"), "");
-    for (const copy of [join(data, "backups", "2026-01-01T00-00-00Z"), join(data, "before-restore-2026-01-01T00-00-00Z")]) {
-      mkdirSync(join(copy, "app", ".git"), { recursive: true });
-      writeFileSync(join(copy, "node.sqlite"), "");
-    }
-    writeFileSync(join(data, "backups", "2026-01-01T00-00-00Z", "manifest.json"), "{}");
-    const scan = await scanProjects({ roots: [home], ignore: [] });
-    expect(scan.projects.map((project) => project.path)).toEqual([join(data, "app")]);
+    const project = join(data, "workspace", "app");
+    mkdirSync(join(project, ".git"), { recursive: true });
+    writeFileSync(join(project, ".git", "HEAD"), "ref: refs/heads/main\n");
+    const node = openDatabase({ path: join(data, "node.sqlite") });
+    migrate(node);
+    node.close();
+    writeFileSync(join(data, "identity.json"), "{}");
+    // A real backup, so the file names are the ones the writer uses rather than the ones this test assumes.
+    backUpDataFolder({ dataDir: data, now: () => AT });
+    mkdirSync(join(data, "before-restore-2026-01-01T00-00-00Z", "app", ".git"), { recursive: true });
+
+    // Rooted at the data folder, so the copy is within the scan's depth.
+    const scan = await scanProjects({ roots: [data], ignore: [] });
+    expect(scan.projects.map((found) => found.path)).toEqual([project]);
   });
 
   it("treats an unregistered Git root as a search location and keeps looking inside", async () => {
