@@ -457,6 +457,8 @@ export interface CommandPressDeps {
   signOut: (providerId: string) => Promise<{ signedOut: boolean }>;
   openConversation?: (conversationId: string) => void;
   newConversation?: () => void;
+  /** Asks for the editor of a skill's new version, as the command a person could type. */
+  editSkill?: (skillName: string) => void;
 }
 
 export interface CommandPresses {
@@ -600,6 +602,9 @@ export function commandPresses(deps: CommandPressDeps): CommandPresses {
           () => settleThis({ status: "done", message: t("commandCard.skill.done") }),
           (error: unknown) => settleThis({ status: "failed", message: fillMessage(t("commandCard.skill.failed"), { reason: refusalReason(error) }) }),
         );
+        return;
+      case "skill-edit":
+        deps.editSkill?.(action.skillName);
         return;
       case "set-execution-mode":
         settleThis({ status: "pending" });
@@ -1121,8 +1126,9 @@ export function useBlockActions({
         signOut: signOutProvider,
         ...(openConversation === undefined ? {} : { openConversation }),
         ...(newConversation === undefined ? {} : { newConversation }),
+        editSkill: (skillName) => void send(`/skills edit ${skillName}`),
       }),
-    [client, conversationId, newConversation, openConversation, signOutProvider, startSignIn, t],
+    [client, conversationId, newConversation, openConversation, send, signOutProvider, startSignIn, t],
   );
 
   /**
@@ -1343,6 +1349,7 @@ export function useBlockActions({
       ...modelPicker,
       readImprovements,
       onStartImprovement: (hypothesisId) => void send(`/improvements work ${hypothesisId}`),
+      onSkillRevision: (request) => client.actOnSkillRevision(request),
       onDismissImprovement: (hypothesisId) => void send(`/improvements dismiss ${hypothesisId}`),
       onRestoreImprovements: () => void send("/improvements restore"),
     }),

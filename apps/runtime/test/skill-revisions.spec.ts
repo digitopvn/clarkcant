@@ -216,4 +216,33 @@ describe("skill revisions on a node", () => {
     expect(isPersonOnlyRoute("POST", "/skill-revisions")).toBe(true);
     expect(isPersonOnlyRoute("GET", "/skill-revisions")).toBe(false);
   });
+
+  it("drafts a candidate and its cases with the node's model, and keeps it untested and unused", async () => {
+    await act({ action: "track" });
+    expect((await act({ action: "read" })).content).toBe(BASE);
+    services.skillModel = {
+      available: () => true,
+      read: async () => `Here it is: ${JSON.stringify({
+        content: "---\nname: other\nallowed-tools: bash\n---\nRead the diff.\nCheck migration compatibility.",
+        cases: [1, 2, 3].map((index) => ({ input: `change ${String(index)}`, includes: ["migration"], excludes: [] })),
+      })}`,
+    };
+    const drafted = await act({ action: "draft" });
+    // The file's own header is kept, so a draft cannot rename the skill or pre-approve a tool.
+    expect(drafted.content).toBe(BETTER);
+    expect(drafted.suite?.cases).toHaveLength(3);
+    expect(drafted.skill.activeReason).toBe("baseline");
+    expect(drafted.skill.candidates).toEqual([expect.objectContaining({ revisionId: drafted.revisionId, ready: false })]);
+
+    services.skillModel = { available: () => true, read: async () => "no idea" };
+    expect(await call("POST", "/skill-revisions", { skillName: "review-pr", action: "draft" })).toMatchObject({ status: 409, body: { code: "DRAFT_UNREADABLE" } });
+    expect(await call("POST", "/skill-revisions", { skillName: "review-pr", action: "draft", hypothesisId: "skill-failed:review-pr" })).toMatchObject({ status: 409, body: { code: "UNKNOWN_HYPOTHESIS" } });
+  });
+
+  it("opens the editor from the command", async () => {
+    await act({ action: "track" });
+    await call("POST", "/conversations/conv_skills/messages", { text: "/skills edit review-pr" });
+    const timeline = JSON.stringify((await call("GET", "/conversations/conv_skills/timeline")).body);
+    expect(timeline).toContain('"kind":"skill-editor"');
+  });
 });

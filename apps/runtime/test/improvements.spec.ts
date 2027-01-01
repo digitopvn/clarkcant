@@ -169,6 +169,11 @@ describe("GET /improvements", () => {
       ["approval-refused:cap_post", "tool", 3],
       ["skill-failed:review", "skill", 2],
     ]);
+    // A finding about a skill is worked on by writing a new version of it, never by handing out code work.
+    await call("POST", "/conversations/conv_improve/messages", { text: "/improvements work skill-failed:review" });
+    expect(messagesSince(services.runtime.db, "conv_improve", 0, 40).at(-1)?.blocks).toEqual(
+      expect.arrayContaining([expect.objectContaining({ picker: { kind: "skill-editor", skillName: "review", hypothesisId: "skill-failed:review" } })]),
+    );
   });
 
   it("ignores records older than the window", async () => {

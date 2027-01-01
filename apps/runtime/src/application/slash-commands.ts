@@ -28,7 +28,7 @@ import { appendAuditEvent, getConversation, getTask, listConversations, listProj
 import { type PageNow, preferredAppIntentLocale } from "../app-intents.ts";
 import { conversationLabel } from "../composer-suggestions.ts";
 import { startCoreImprovement, type CoreImprovementRefusal } from "../core-improvement.ts";
-import { dismissImprovement, IMPROVEMENT_WINDOW_DAYS, restoreImprovements } from "../improvements.ts";
+import { readImprovements, dismissImprovement, IMPROVEMENT_WINDOW_DAYS, restoreImprovements } from "../improvements.ts";
 import { startBackgroundWork, typedAppIntent } from "../routes/conversations.ts";
 import { type NodeServices } from "../services.ts";
 import { type WorkView, nodeWork } from "../work-supervisor.ts";
@@ -263,9 +263,13 @@ export async function answerSlashCommand(
     case "projects":
       return projectsAnswer(services, say, card);
     case "improvements":
-      return argument === "" ? improvementsAnswer(say, card) : changeImprovements(services, principal, input, say, locale);
-    case "skills":
-      return skillsAnswer(services, say, card);
+      return argument === ""
+        ? improvementsAnswer(say, card)
+        : (skillFindingAnswer(services, input, say, card, locale) ?? changeImprovements(services, principal, input, say, locale));
+    case "skills": {
+      const edit = /^edit\s+(\S+)(?:\s+(\S+))?$/iu.exec(input.typed.argument);
+      return edit === null ? skillsAnswer(services, say, card) : skillEditorAnswer(edit[1] ?? "", edit[2], say, card);
+    }
   }
 }
 
@@ -848,6 +852,37 @@ function workOnImprovement(
   return { text: why[result.code] };
 }
 
+/**
+ * `/skills edit <name>`: the editor for a new version. The card changes nothing by itself: every step in it is a press on
+ * the person-only `POST /skill-revisions`.
+ */
+function skillEditorAnswer(skillName: string, hypothesisId: string | undefined, say: Say, card: CardOf): SlashCommandAnswer {
+  return {
+    text: say(`Viết phiên bản mới cho kỹ năng ${skillName}.`, `Write a new version of the ${skillName} skill.`),
+    card: card("skills", {
+      title: clip(say(`Phiên bản mới: ${skillName}`, `New version: ${skillName}`), 300),
+      detail: say("Bản đang dùng không đổi cho đến khi bạn thử và áp dụng bản mới.", "The version in use stays until you try and use the new one."),
+      rows: [],
+      picker: { kind: "skill-editor", skillName: clip(skillName, 200), ...(hypothesisId === undefined ? {} : { hypothesisId: clip(hypothesisId, 400) }) },
+      empty: say("Trình soạn mở trong ứng dụng. Trên dòng lệnh, dùng `clarkcant skills propose`.", "The editor opens in the app. From the command line, use `clarkcant skills propose`."),
+    }),
+  };
+}
+
+/** `/improvements work <id>` on a finding about a skill: it is answered by writing a new version, not by code work. */
+function skillFindingAnswer(
+  services: SlashServices,
+  input: { typed: TypedSlashCommand; at: () => Instant },
+  say: Say,
+  card: CardOf,
+  locale: Locale,
+): SlashCommandAnswer | undefined {
+  const ref = /^work\s+(\S.*)$/iu.exec(input.typed.argument)?.[1];
+  if (ref === undefined) return undefined;
+  const finding = readImprovements(services, { at: input.at(), locale }).hypotheses.find((entry) => entry.hypothesisId === ref);
+  return finding?.subject.kind === "skill" ? skillEditorAnswer(finding.subject.id, ref, say, card) : undefined;
+}
+
 /** `/skills`: the skills kept under revisions, and what the person can do with each now. */
 async function skillsAnswer(services: SlashServices, say: Say, card: CardOf): Promise<SlashCommandAnswer> {
   const rows: Row[] = [];
@@ -893,7 +928,10 @@ async function skillsAnswer(services: SlashServices, say: Say, card: CardOf): Pr
           ? { text: say("dùng thử", "on trial"), tone: "active" }
           : { text: skill.activeReason === "rolled-back" ? say("đã quay lại", "went back") : say("đang dùng", "in use"), tone: "success" },
       // A consent too long to show in full is given from the command line, where all of it is printed.
-      actions: `${reach}`.length > 400 ? actions.filter((entry) => entry.actionId !== "try" && entry.actionId !== "promote") : actions.slice(0, 4),
+      actions: [
+        ...(`${reach}`.length > 400 ? actions.filter((entry) => entry.actionId !== "try" && entry.actionId !== "promote") : actions).slice(0, 3),
+        ...(skill.setAside ? [] : [{ actionId: "edit", label: say("Viết bản mới", "New version"), action: { kind: "skill-edit" as const, skillName: skill.skillName } }]),
+      ],
     });
   }
   const empty = say(

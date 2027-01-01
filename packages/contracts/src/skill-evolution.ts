@@ -145,6 +145,13 @@ const revisionActionShape = { skillName: skillNameSchema, revisionId: digestSche
 
 export const skillRevisionRequestSchema = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("track"), skillName: skillNameSchema }),
+  /** The text of the revision in use, to write a new one from. */
+  z.strictObject({ action: z.literal("read"), skillName: skillNameSchema }),
+  /**
+   * The node's model writes a candidate and the cases to test it with, from the revision in use and, when one is named,
+   * a finding about this skill. The candidate is only kept: nothing is tested, tried or used until the person asks.
+   */
+  z.strictObject({ action: z.literal("draft"), skillName: skillNameSchema, hypothesisId: z.string().min(1).max(400).optional() }),
   z.strictObject({
     action: z.literal("propose"),
     skillName: skillNameSchema,
@@ -164,5 +171,11 @@ export const skillRevisionAnswerSchema = z.strictObject({
   skill: skillStatusSchema,
   revisionId: digestSchema.optional(),
   verdict: skillEvalVerdictSchema.optional(),
+  /** For `read` and `draft`: the text in use, or the drafted one. */
+  content: z.string().min(1).max(SKILL_CONTENT_CHARS_MAX).optional(),
+  /** For `draft`: cases the model proposes. The person reads and changes them before they count for anything. */
+  suite: skillEvalSuiteSchema.optional(),
+  /** For `evaluate`: whether each arm passed each case. */
+  results: z.array(z.strictObject({ caseId: z.string(), control: z.boolean(), candidate: z.boolean() })).optional(),
 });
 export type SkillRevisionAnswer = z.infer<typeof skillRevisionAnswerSchema>;

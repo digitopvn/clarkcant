@@ -31,6 +31,8 @@ import {
   taskSummaryCardSchema,
   taskSummaryPhase,
   standingOffer,
+  type SkillRevisionAnswer,
+  type SkillRevisionRequest,
   type ImprovementsResponse,
 } from "@clarkcant/contracts";
 
@@ -648,6 +650,8 @@ export interface BlockActions extends ModelPickerPort {
   readImprovements?: () => Promise<ImprovementsResponse>;
   /** Asks for one of those findings to be worked on, as the person's own `/improvements work <id>`. */
   onStartImprovement?: (hypothesisId: string) => void;
+  /** The person-only `POST /skill-revisions`, for the editor a `/skills edit` card draws. */
+  onSkillRevision?: (request: SkillRevisionRequest) => Promise<SkillRevisionAnswer>;
   /** Stops showing a finding, or shows the dismissed ones again, as the person's own `/improvements` commands. */
   onDismissImprovement?: (hypothesisId: string) => void;
   onRestoreImprovements?: () => void;
