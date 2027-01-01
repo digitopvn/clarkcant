@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, test, type FrameLocator, type Locator, type Page } from "@playwright/test";
+import { expect, type FrameLocator, type Locator, type Page } from "@playwright/test";
+import { test } from "./layout-journeys.ts";
 
 import { box, middle, pressRepeatedly, settled, visible, within } from "./canvas-bench.ts";
 

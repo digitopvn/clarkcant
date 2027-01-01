@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { appIntentDecisionSchema, hostControlReportSchema } from "@clarkcant/contracts";
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, type APIRequestContext, type Page } from "@playwright/test";
+import { test } from "./layout-journeys.ts";
 
 import { matchAppIntent, normaliseIntentText } from "../../../packages/core/src/app-intents.ts";
 import { closePageAfterEach } from "./close-page.ts";

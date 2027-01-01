@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { test } from "./layout-journeys.ts";
 
 /**
  * Reporting a bug from the conversation, as a person does it: `/report` summons the Feedback Composer (with words, a

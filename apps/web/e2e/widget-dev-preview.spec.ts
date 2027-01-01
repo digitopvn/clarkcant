@@ -1,7 +1,8 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { test } from "./layout-journeys.ts";
 
 /**
  * The preview controls beside a widget a dev session runs, in a real browser: the theme and reduced motion reach the

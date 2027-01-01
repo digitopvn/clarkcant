@@ -3,7 +3,8 @@ import { type IncomingHttpHeaders, createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
+import { test } from "./layout-journeys.ts";
 
 const DATA_DIR = join(process.cwd(), ".data", "e2e");
 const NODE_PORT = process.env.CC_E2E_NODE_PORT;

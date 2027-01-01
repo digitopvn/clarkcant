@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { type APIRequestContext, type Locator, type Page, type TestInfo, expect, test } from "@playwright/test";
+import { type APIRequestContext, type Locator, type Page, type TestInfo, expect } from "@playwright/test";
+import { test } from "./layout-journeys.ts";
 
 /**
  * Tools composed over tables a person can change: a timeline, a survey, a set of candidates.

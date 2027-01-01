@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { test } from "./layout-journeys.ts";
 
 /** Backing up from Settings: one press makes a real copy on the node's machine, and the page says how to go back to it. */
 

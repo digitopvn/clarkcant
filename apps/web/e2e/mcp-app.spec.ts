@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { expect, test, type FrameLocator, type Locator, type Page } from "@playwright/test";
+import { expect, type FrameLocator, type Locator, type Page } from "@playwright/test";
+import { test } from "./layout-journeys.ts";
 
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 import { box, middle, pressRepeatedly, send, settled, visible } from "./canvas-bench.ts";

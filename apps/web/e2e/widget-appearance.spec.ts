@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, test, type Frame } from "@playwright/test";
+import { expect, type Frame } from "@playwright/test";
+import { test } from "./layout-journeys.ts";
 import type { WidgetRuntime } from "@clarkcant/widget-sdk";
 import type { AppearanceResponse } from "@clarkcant/contracts";
 import { compileAppearance } from "@clarkcant/design-tokens";

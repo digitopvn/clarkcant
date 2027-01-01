@@ -4,7 +4,8 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 
-import { expect, test, type APIRequestContext, type FrameLocator, type Locator, type Page } from "@playwright/test";
+import { expect, type APIRequestContext, type FrameLocator, type Locator, type Page } from "@playwright/test";
+import { test } from "./layout-journeys.ts";
 
 /**
  * A package that asks for a larger resource profile and reaches a provider without ever holding its key.

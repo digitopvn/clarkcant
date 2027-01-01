@@ -2,7 +2,8 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { expect, test, type Browser, type Page } from "@playwright/test";
+import { expect, type Browser, type Page } from "@playwright/test";
+import { test } from "./layout-journeys.ts";
 
 import { answerAloud, expectAsked, optionOf, question, reachByKeyboard } from "./journeys/question-ways.ts";
 import { openBench, type ReleaseBench, type Way } from "./journeys/release-bench.ts";

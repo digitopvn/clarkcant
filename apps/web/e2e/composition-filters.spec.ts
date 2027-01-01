@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { type Locator, type Page, expect, test } from "@playwright/test";
+import { type Locator, type Page, expect } from "@playwright/test";
+import { test } from "./layout-journeys.ts";
 
 /**
  * Controls that narrow the rows of a composed surface, as a person uses them: picked, emptied, reloaded and seen from a

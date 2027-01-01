@@ -1,7 +1,8 @@
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, test, type APIRequestContext } from "@playwright/test";
+import { expect, type APIRequestContext } from "@playwright/test";
+import { test } from "./layout-journeys.ts";
 
 import { DEFAULT_EXECUTION_POLICY_CONFIG } from "@clarkcant/contracts";
 

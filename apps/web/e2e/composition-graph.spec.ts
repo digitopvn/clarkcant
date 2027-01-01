@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, test, type APIRequestContext, type Locator, type Page, type Route } from "@playwright/test";
+import { expect, type APIRequestContext, type Locator, type Page, type Route } from "@playwright/test";
+import { test } from "./layout-journeys.ts";
 
 /**
  * Widgets on one surface that affect one another through state the node holds.

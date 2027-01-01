@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { test } from "./layout-journeys.ts";
 import { saysItIsOpen } from "./screens-bench.ts";
 
 const NODE_PORT = process.env.CC_E2E_NODE_PORT;

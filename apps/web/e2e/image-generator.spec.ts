@@ -4,7 +4,8 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import { expect, test, type APIRequestContext, type FrameLocator, type Page } from "@playwright/test";
+import { expect, type APIRequestContext, type FrameLocator, type Page } from "@playwright/test";
+import { test } from "./layout-journeys.ts";
 
 import { renderImage } from "../../../examples/reference-apps/image-generator/service/png.mjs";
 import { type FakeProvider, startFakeProvider } from "../../../examples/reference-apps/image-generator/test/fake-provider.ts";

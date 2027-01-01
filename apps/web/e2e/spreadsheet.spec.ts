@@ -1,7 +1,8 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, test, type FrameLocator, type Page, type Request, type Route } from "@playwright/test";
+import { expect, type FrameLocator, type Page, type Request, type Route } from "@playwright/test";
+import { test } from "./layout-journeys.ts";
 
 /**
  * The reference spreadsheet, from the conversation.

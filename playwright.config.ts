@@ -69,22 +69,16 @@ process.env.CC_E2E_MEDIA_CERT = MEDIA_TLS.certPath;
 process.env.CC_E2E_MEDIA_KEY = MEDIA_TLS.keyPath;
 
 /**
- * `CC_E2E_LAYOUT=stage` runs the parity journeys against the stage layout instead of the classic one: the ones that read,
- * write, speak or work in the conversation, which the two layouts draw differently. It is run by hand, not by CI: a
- * second pass over those 28 files, about twenty minutes on one worker. `stage-*.spec.ts` are not in it, since they
- * choose their own layout in the ordinary run and put the shared node back to classic.
+ * `CC_E2E_LAYOUT=stage` runs the journeys against the stage layout instead of the classic one, with the chat drawer
+ * open for those that read or type in the transcript (`apps/web/e2e/layout-journeys.ts`). It is run by hand, not by
+ * CI. `stage-*.spec.ts` are not in it, since they choose their own layout in the ordinary run and put the shared node
+ * back to classic.
  */
 const STAGE_RUN = process.env.CC_E2E_LAYOUT === "stage";
-const STAGE_JOURNEYS = `**/{${[
-  "action-widget", "approval", "attachments", "background-work", "canvas", "canvas-pointing", "composer-command-chips",
-  "first-success", "inbox", "install-approval", "interaction-state", "j1", "lazy-attachments", "lens", "long-conversation",
-  "model-picker", "onboarding", "question", "question-voice", "saved-tools", "slash-commands", "status-cards",
-  "suggestions", "terminal", "turn-stop", "voice", "widget", "widget-library",
-].join(",")}}.spec.ts`;
 
 export default defineConfig({
   testDir: "./apps/web/e2e",
-  ...(STAGE_RUN ? { globalSetup: "./apps/web/e2e/choose-stage-layout.ts", testMatch: STAGE_JOURNEYS } : {}),
+  ...(STAGE_RUN ? { globalSetup: "./apps/web/e2e/choose-stage-layout.ts", testIgnore: "**/stage-*.spec.ts" } : {}),
   // A supplied recording must never become the microphone of an unrelated test.
   ...(VOICE_WAV ? { testMatch: "**/voice-live-provider.spec.ts" } : {}),
   fullyParallel: false,
