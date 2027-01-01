@@ -3,7 +3,8 @@
  *
  * The line is read from the diff again when the sentence arrives. A diff that has moved on is said to be stale and
  * nothing is done. A request for a change is first said back with the line it is about, and reaches Clark only after a
- * yes, with the line beside it as data. A question about the line reaches Clark at once.
+ * yes said while that read-back is still the last thing in the conversation, with the line beside it as data. A request
+ * that comes with files is not taken. A question about the line reaches Clark at once.
  */
 import { findPatchLine, markHiddenCharacters, patchLinePlace, redactSecrets, sliceCodePoints, type AnchoredDiffLine, type PatchFile } from "@clarkcant/contracts";
 import { codingAgentRunForTask, getTask } from "@clarkcant/storage";
@@ -11,7 +12,7 @@ import { codingAgentRunForTask, getTask } from "@clarkcant/storage";
 import { preferredAppIntentLocale } from "../app-intents.ts";
 import { codingAgentOf } from "../coding-agents/task-scope.ts";
 import type { MeantTurn } from "../scene-grounding/index.ts";
-import { anchoredLine, heldPointer, readRevision, type HeldPointer, type PointerHost } from "./pointer.ts";
+import { anchoredLine, heldPointer, isStillAsked, readRevision, type HeldPointer, type PointerHost } from "./pointer.ts";
 import { asksAboutLine, isBareStop, mentionsDiffLine, readLineAnswer } from "./words.ts";
 
 interface Around {
@@ -28,8 +29,11 @@ export type LineCheck = {
   request?: string;
 } & (
   | { state: "fresh"; line: AnchoredDiffLine; around: Around[] }
-  /** `no-line`: the diff is open and nothing in it is pointed at. `expired`: a yes or a no that came too late. */
-  | { state: "no-line" | "changed" | "unavailable" | "expired" }
+  /**
+   * `no-line`: the diff is open and nothing in it is pointed at. `expired`: a yes or a no that came too late.
+   * `files`: a request to change a line that came with files.
+   */
+  | { state: "no-line" | "changed" | "unavailable" | "expired" | "files" }
 );
 
 const ANSWER_MS = 120_000;
@@ -39,34 +43,29 @@ const AROUND = 3;
  * Whether this sentence is about the pointed-at line, and if so the reading of it from the diff as it is now.
  *
  * Answers `undefined` at once, without reading anything, for every other sentence. A question Clark asked about the line
- * is closed here by whatever is said next, so nothing said after it can answer it.
+ * is closed here by whatever is said next, and answered only by a yes or a no that brings no file and follows the
+ * read-back directly.
  */
-export function checkPointedLine(services: PointerHost, conversationId: string, text: string): Promise<LineCheck> | undefined {
+export function checkPointedLine(services: PointerHost, conversationId: string, text: string, withFiles: boolean): Promise<LineCheck> | undefined {
   const held = heldPointer(services, conversationId);
   if (held === undefined) return undefined;
   const { pending } = held;
   delete held.pending;
   if (pending !== undefined) {
-    if (readLineAnswer(text) !== undefined) {
+    if (withFiles || !isStillAsked(services, conversationId, pending)) delete held.heard;
+    else if (readLineAnswer(text) !== undefined) {
       if (pending.until > Date.now()) return check(services, held).then((read) => ({ ...read, request: pending.sentence }));
       delete held.heard;
       return Promise.resolve({ held, at: held.line?.lineId, state: "expired" });
-    }
-    if (isBareStop(text) && held.heard) held.heard = { ...held.heard, state: "declined" };
+    } else if (isBareStop(text) && held.heard) held.heard = { ...held.heard, state: "declined" };
     else delete held.heard;
   }
-  return mentionsDiffLine(text) ? check(services, held) : undefined;
-}
-
-/**
- * Whatever cannot answer the line question still closes it: a slash command, a message with files, an answer to another
- * card, or a turn the host starts from one. What Clark says after that may ask something else, and its yes is not this one.
- */
-export function closeLineQuestion(services: Pick<PointerHost, "runtime">, conversationId: string): void {
-  const held = heldPointer(services, conversationId);
-  if (held?.pending === undefined) return;
-  delete held.pending;
+  if (!mentionsDiffLine(text)) return undefined;
+  if (!withFiles) return check(services, held);
+  // A question with files is Clark's to read as it stands; a change to a line is not taken with them.
+  if (asksAboutLine(text)) return undefined;
   delete held.heard;
+  return Promise.resolve({ held, at: held.line?.lineId, state: "files" });
 }
 
 async function check(services: PointerHost, held: HeldPointer): Promise<LineCheck> {
@@ -97,11 +96,13 @@ export function lineTurn(services: PointerHost, input: { conversationId: string;
   const locale = preferredAppIntentLocale(services.conductor, services.runtime.identity.ownerPrincipalId);
   const words = WORDS[locale];
   if (read.state === "expired") return say(words.expired);
+  if (read.state === "files") return say(words.withFiles);
   const held = heldPointer(services, conversationId);
   if (held !== read.held || held.line?.lineId !== read.at) return say(words.moved);
   const { request } = read;
   if (request !== undefined) {
-    if (readLineAnswer(text) === "no") {
+    // Only a yes confirms. The words are read again here because a spoken name may have been rewritten since.
+    if (readLineAnswer(text) !== "yes") {
       if (held.heard) held.heard = { ...held.heard, state: "declined" };
       return say(words.leftAlone);
     }
@@ -116,9 +117,10 @@ export function lineTurn(services: PointerHost, input: { conversationId: string;
     held.heard = { ...heard, state: "sent" };
     return toClark(services, held, read, undefined);
   }
-  held.pending = { sentence: text, until: Date.now() + ANSWER_MS };
+  const said = words.understood(read.line, quoted(read.line.text), sliceCodePoints(text, 300));
+  held.pending = { sentence: text, said, until: Date.now() + ANSWER_MS };
   held.heard = { ...heard, state: "asking" };
-  return say(words.understood(read.line, quoted(read.line.text), sliceCodePoints(text, 300)));
+  return say(said);
 }
 
 /**
@@ -178,6 +180,7 @@ interface Words {
   leftAlone: string;
   moved: string;
   expired: string;
+  withFiles: string;
 }
 
 const WORDS: Record<"vi" | "en", Words> = {
@@ -191,6 +194,7 @@ const WORDS: Record<"vi" | "en", Words> = {
     leftAlone: "Được, tui không sửa gì. Bạn chỉ dòng khác nếu muốn.",
     moved: "Dòng được chỉ vừa đổi trong lúc tui đọc, nên tui chưa làm gì. Bạn nói lại giúp tui nhé.",
     expired: "Câu hỏi về dòng đó đã hết hạn nên tui chưa làm gì. Bạn nói lại yêu cầu về dòng này nhé.",
+    withFiles: "Tui chưa làm gì: yêu cầu sửa một dòng không gửi kèm tệp được. Tệp vẫn ở ô soạn tin; bạn bỏ tệp ra rồi nói lại yêu cầu nhé. Nếu ý bạn là một dòng trong tệp thì đóng diff trước.",
   },
   en: {
     understood: (line, text, sentence) =>
@@ -202,5 +206,6 @@ const WORDS: Record<"vi" | "en", Words> = {
     leftAlone: "OK, I have changed nothing. Point at another line if you like.",
     moved: "The line you were pointing at changed while I was reading, so I have not done anything. Please say it again.",
     expired: "That question about the line has expired, so I have not done anything. Please say the request about this line again.",
+    withFiles: "I have not done anything: a request to change a line cannot come with files. Your files are still in the composer; take them off and say the request again. If you mean a line in one of the files, close the diff first.",
   },
 };

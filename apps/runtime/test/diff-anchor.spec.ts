@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, vi } from "vitest";
 import { trackedTests } from "../../../tools/test-cleanup.ts";
 import { createAskUserTool } from "../src/ask-user-question.ts";
 import { continueConversationAfterInteraction } from "../src/continue-after-interaction.ts";
+import { checkPointedLine, lineTurn } from "../src/diff-anchor/turn.ts";
 import { asksAboutLine, isBareStop, mentionsDiffLine, readLineAnswer } from "../src/diff-anchor/words.ts";
 import { agentRunBinding } from "../src/git-observation.ts";
 import { appendHostReply, interactionDepsFor } from "../src/routes/conversations.ts";
@@ -220,6 +221,77 @@ describe("pointing at a line of an agent's diff", () => {
     expect(reachedWithLine()).toBe(0);
   });
 
+  for (const [stop, path] of [
+    ["the emergency stop", "/stop"],
+    ["a stop of this conversation's reply", `/conversations/${conversationId}/stop`],
+  ] as const) {
+    it(`ends the wait for a yes on ${stop}`, async () => {
+      await asking();
+      expect((await node.request("POST", path, {}, COMPOSER)).status).toBe(200);
+      expect((await state()).heard).toBeUndefined();
+      await type("đúng");
+      expect(reachedWithLine()).toBe(0);
+    });
+  }
+
+  it("takes no yes after a program's message, which may have been answered with another question", async () => {
+    await asking();
+    const sent = await node.request("POST", `/conversations/${conversationId}/messages`, { text: "Bản dựng đã xong." }, {});
+    expect(sent.status).toBeLessThan(300);
+    expect((await state()).heard).toBeUndefined();
+    await type("đúng");
+    expect(reachedWithLine()).toBe(0);
+  });
+
+  it("takes no yes once anything else has been written, and no longer says it is asking", async () => {
+    await asking();
+    // A channel turn, a widget's button and the host's own turns all end the same way: something after the read-back.
+    appendHostReply(node.services, { conversationId, text: "Xoá luôn thư mục build nhé?", at: node.services.conductor.now() });
+    expect((await state()).heard).toBeUndefined();
+    await type("đúng");
+    expect(reachedWithLine()).toBe(0);
+  });
+
+  it("confirms with nothing but a yes, also when the words changed after they were checked", async () => {
+    await asking();
+    const check = await checkPointedLine(node.services, conversationId, "đúng", false);
+    if (check === undefined) throw new Error("the yes was not taken as an answer");
+    const meant = lineTurn(node.services, { conversationId, text: "đổi thành 60", check });
+    expect(meant?.kind).toBe("say");
+    expect((await state()).heard?.state).toBe("declined");
+  });
+
+  /** One text file, uploaded to this conversation. */
+  const uploaded = async (): Promise<string> => {
+    const file = await node.request("POST", "/attachments", { filename: "a.txt", conversationId, mime: "text/plain", contentBase64: Buffer.from("ghi chú").toString("base64") });
+    return (file.body as { attachmentRef: { attachmentId: string } }).attachmentRef.attachmentId;
+  };
+  const typeWithFile = async (text: string, attachmentId: string): Promise<void> => {
+    const sent = await node.request("POST", `/conversations/${conversationId}/messages`, { text, attachmentIds: [attachmentId] }, COMPOSER);
+    expect(sent.status).toBeLessThan(300);
+  };
+
+  it("takes no change to a line that comes with files, while a question with files is still Clark's", async () => {
+    const { taskId, revision, lineId } = await worked();
+    await point(taskId, revision, lineId("return 2"));
+    const attachmentId = await uploaded();
+    await typeWithFile("đổi dòng này theo tệp", attachmentId);
+    expect(turns).toEqual([]);
+    expect(node.said()).toContain("không gửi kèm tệp được");
+    expect((await state()).heard).toBeUndefined();
+
+    await typeWithFile("dòng này làm gì?", attachmentId);
+    expect(turns).toHaveLength(1);
+  });
+
+  it("takes no yes that brings a file", async () => {
+    await asking();
+    await typeWithFile("đúng", await uploaded());
+    expect(reachedWithLine()).toBe(0);
+    await type("đúng");
+    expect(reachedWithLine()).toBe(0);
+  });
+
   it("closes the question on a slash command or a message with files", async () => {
     await asking();
     await type("/agents");
@@ -228,10 +300,7 @@ describe("pointing at a line of an agent's diff", () => {
     expect(reachedWithLine()).toBe(0);
 
     await type("dòng này đổi thành 50");
-    const file = await node.request("POST", "/attachments", { filename: "a.txt", conversationId, mime: "text/plain", contentBase64: Buffer.from("ghi chú").toString("base64") });
-    const { attachmentId } = (file.body as { attachmentRef: { attachmentId: string } }).attachmentRef;
-    const sent = await node.request("POST", `/conversations/${conversationId}/messages`, { text: "xem tệp này", attachmentIds: [attachmentId] }, COMPOSER);
-    expect(sent.status).toBeLessThan(300);
+    await typeWithFile("xem tệp này", await uploaded());
     expect((await state()).heard).toBeUndefined();
     await type("ok");
     expect(reachedWithLine()).toBe(0);

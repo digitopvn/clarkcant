@@ -2087,6 +2087,34 @@ describe("one spoken turn with selected files", () => {
     expect(spokenTurns()).toEqual([]);
   });
 
+  it("does not send files picked while speaking with a change to a line of a diff", async () => {
+    const checked: boolean[] = [];
+    gatewayOptions.diffLine = {
+      check: ({ withFiles }) => {
+        checked.push(withFiles);
+        return Promise.resolve({ state: "files" } as never);
+      },
+      meant: () => ({ kind: "say", say: "Nothing was done.", marks: { state: "none", targets: [] } }),
+      close: () => {},
+    };
+    const { client, ids, pick, confirm, audio } = await picking();
+    pick(1, 0, 1);
+    audio();
+    await expect.poll(() => adapter.frames.length).toBe(1);
+    adapter.activity({ kind: "start", sample: 0 });
+    adapter.activity({ kind: "end", sample: 2048 });
+    sayFor(adapter, "Change this line to 50");
+    await client.control("freeze-attachment-picks");
+    confirm(1, [ids[1]!]);
+    await expect(client.control("error")).resolves.toMatchObject({
+      control: { code: "VOICE_ATTACHMENTS_UNAVAILABLE", message: "Nothing was done." },
+    });
+    await client.closed;
+    expect(checked).toEqual([true]);
+    expect(spokenTurns()).toEqual([]);
+    expect(receipts(client)).toHaveLength(0);
+  });
+
   it("never binds the second sentence's pick to a delayed first final", async () => {
     const { client, pick, audio } = await picking();
     audio();

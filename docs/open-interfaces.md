@@ -589,11 +589,16 @@ in [`diff-anchor.ts`](../packages/contracts/src/diff-anchor.ts). The routes are 
 - While a change is open, a typed or spoken sentence that says "this line" is checked against the change as it is then.
   Only a sentence that is plainly one of a few whole questions ("what does this line do?", "giải thích dòng này") reaches
   the model turn at once, with the line in its data. Every other sentence is taken for a request: it is repeated back with
-  the line first and reaches the turn only after "yes"; "no" changes nothing. Whatever the person sends next ends the
-  wait, including a command or a message with files, and so does answering a question card or a turn the node starts by
-  itself after a card (an approval, a refusal or a saved key), since Clark may then ask something else. A word that stops something ("stop", "cancel", "thôi") is never an
-  answer and stops what it would otherwise stop. After two minutes a late "yes" or "no" is answered by the host, which
-  says the question has expired. A change that has moved on is refused with that reason.
+  the line first and reaches the turn only after "yes"; "no" changes nothing. The "yes" is taken only while that
+  read-back is still the last message of the conversation: anything written after it, by a person, a program, a channel,
+  a widget or Clark itself, ends the wait, since it may ask something else. So do a command, a message with files,
+  answering a question card, `POST /conversations/{id}/stop` and the emergency stop (`POST /stop`). A word that stops
+  something ("stop", "cancel", "thôi") is never an answer and stops what it would otherwise stop. After two minutes a
+  late "yes" or "no" is answered by the host, which says the question has expired. A change that has moved on is refused
+  with that reason.
+- A request to change the line that comes with files, attached to a typed message or picked while speaking, is not taken:
+  the host says nothing was done, and the files stay in the composer. A whole question about the line sent with files is
+  an ordinary turn.
 
 ### Reading a long conversation
 

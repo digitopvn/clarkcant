@@ -12,7 +12,7 @@ import { latestMessages } from "@clarkcant/storage";
 import { stopHolding } from "./application/emergency-stop.ts";
 import { participantAuthority, participantOffer, participantSource } from "./channels/channel-participant.ts";
 import { fitHead } from "./card-text.ts";
-import { closeLineQuestion } from "./diff-anchor/turn.ts";
+import { closeLineQuestion } from "./diff-anchor/pointer.ts";
 import { indexMessages, textOfMessage } from "./session-search.ts";
 import type { NodeServices } from "./services.ts";
 

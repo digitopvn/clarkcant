@@ -59,7 +59,8 @@ import { cancelQuestion, FOLLOW_UP_QUESTION, pendingForConversation, PROJECT_LOO
 import { redactLocalPaths } from "../model-turn.ts";
 import { credentialSources } from "../readiness.ts";
 import { voiceCredential } from "../voice-live-check.ts";
-import { checkPointedLine, closeLineQuestion, lineTurn } from "../diff-anchor/turn.ts";
+import { closeLineQuestion } from "../diff-anchor/pointer.ts";
+import { checkPointedLine, lineTurn } from "../diff-anchor/turn.ts";
 import { noteFocusedData } from "../widget-semantic.ts";
 import { meantByTurn, type MeantInput, type MeantTurn } from "../scene-grounding/index.ts";
 import { indexMessages } from "../session-search.ts";
@@ -308,7 +309,7 @@ export function attachNodeVoice(deps: NodeVoiceDeps): NodeVoice {
     },
     meantBySentence: (input) => meantAloud(deps.services, input),
     diffLine: {
-      check: ({ conversationId, text }) => checkPointedLine(deps.services, conversationId, text),
+      check: ({ conversationId, text, withFiles }) => checkPointedLine(deps.services, conversationId, text, withFiles),
       meant: (input) => saidOfLine(deps.services, input),
       close: (conversationId) => closeLineQuestion(deps.services, conversationId),
     },

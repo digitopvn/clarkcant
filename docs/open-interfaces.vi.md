@@ -596,11 +596,14 @@ yêu cầu có dấu `cli-api`, `mcp` hoặc `relay` nhận `403 PERSON_ONLY`.
 - Khi đang mở một thay đổi, câu gõ hay câu nói có "dòng này" được đối chiếu với thay đổi tại đúng lúc đó. Chỉ một câu rõ
   ràng là một trong vài câu hỏi trọn vẹn ("what does this line do?", "giải thích dòng này") mới đi thẳng vào lượt của
   model, kèm dòng trong phần dữ liệu. Mọi câu khác được coi là yêu cầu: được đọc lại kèm dòng trước, và chỉ đi vào lượt
-  của model sau khi người dùng nói "đúng"; nói "không" thì không sửa gì. Bất cứ gì người dùng gửi tiếp theo đều kết thúc
-  lời chờ, kể cả một lệnh hay tin nhắn kèm tệp; trả lời một thẻ câu hỏi, hay một lượt node tự chạy tiếp sau một thẻ (phê
-  duyệt, từ chối hay khoá đã lưu), cũng vậy, vì lúc đó Clark có thể hỏi sang chuyện khác. Một từ để dừng ("stop", "cancel", "thôi") không bao giờ là câu trả lời mà
-  vẫn dừng đúng thứ nó vốn dừng. Sau hai phút, "đúng" hay "không" đến muộn được host trả lời rằng câu hỏi đã hết hạn.
-  Thay đổi đã khác đi thì bị từ chối kèm lý do.
+  của model sau khi người dùng nói "đúng"; nói "không" thì không sửa gì. Tiếng "đúng" chỉ được nhận khi câu đọc lại ấy
+  vẫn là tin nhắn mới nhất của cuộc trò chuyện: bất cứ gì được ghi vào sau đó, của người dùng, một chương trình, một kênh,
+  một widget hay chính Clark, đều kết thúc lời chờ, vì nó có thể đang hỏi chuyện khác. Một lệnh, một tin nhắn kèm tệp,
+  việc trả lời một thẻ câu hỏi, `POST /conversations/{id}/stop` và dừng khẩn cấp (`POST /stop`) cũng vậy. Một từ để dừng
+  ("stop", "cancel", "thôi") không bao giờ là câu trả lời mà vẫn dừng đúng thứ nó vốn dừng. Sau hai phút, "đúng" hay
+  "không" đến muộn được host trả lời rằng câu hỏi đã hết hạn. Thay đổi đã khác đi thì bị từ chối kèm lý do.
+- Yêu cầu sửa dòng mà kèm tệp, đính vào tin nhắn gõ hay chọn trong lúc nói, thì không được nhận: host trả lời là chưa làm
+  gì, và tệp vẫn ở ô soạn tin. Một câu hỏi trọn vẹn về dòng đó gửi kèm tệp là một lượt bình thường.
 
 ### Đọc một hội thoại dài
 

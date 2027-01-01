@@ -414,7 +414,7 @@ export interface VoiceGatewayOptions {
    * not about it; `meant` says what a sentence that is comes to.
    */
   diffLine?: {
-    check: (input: { conversationId: ConversationId; text: string }) => Promise<LineCheck> | undefined;
+    check: (input: { conversationId: ConversationId; text: string; withFiles: boolean }) => Promise<LineCheck> | undefined;
     meant: (input: { conversationId: ConversationId; text: string; check: LineCheck }) => MeantTurn | undefined;
     close: (conversationId: ConversationId) => void;
   };
@@ -1223,7 +1223,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
 
     /** Read the pointed-at line from its diff before a sentence about it is dispatched; any other sentence goes on at once. */
     const withDiffLine = (onset: Onset, text: string, run: () => void): void | Promise<void> => {
-      const check = conversationId ? options.diffLine?.check({ conversationId, text }) : undefined;
+      const withFiles = (selection?.refs.length ?? 0) > 0;
+      const check = conversationId ? options.diffLine?.check({ conversationId, text, withFiles }) : undefined;
       if (check === undefined) return run();
       return check.then((line) => {
         onset.line = line;
@@ -2146,8 +2147,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // command, and anything else reaches the agent with exactly those things beside it.
       const spoken = onset.spoken;
       // A line of an open diff was pointed at by hand, so it comes before anything read off the screen.
-      const onLine = onset.line && !projectMode && !pickContextCurrent && !reviewIntent
+      const onLine = onset.line && !projectMode && !reviewIntent && (!pickContextCurrent || onset.line.state === "files")
         ? options.diffLine?.meant({ conversationId: askIn, text, check: onset.line }) : undefined;
+      // Files picked while speaking are not sent with a change to a line: nothing is done and they stay in the composer.
+      if (pickContextCurrent && onLine?.kind === "say") return discardPicks(onLine.say);
       const meant = onLine ?? (!spoken || symbolEdit || projectMode || pickContextCurrent || reviewIntent || symbolCollisions.length
         ? undefined : options.meantBySentence?.({ conversationId: askIn, text, evidence: spoken.evidence, captures: spoken.captures, candidates: spoken.candidates }));
       if (spoken && meant) turnScene?.show(spoken.moment.turn, meant.kind === "none" ? { state: "none", targets: [] } : meant.marks);

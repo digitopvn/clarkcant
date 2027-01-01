@@ -11,7 +11,7 @@ import {
   type AnchoredDiffLine, type DiffAnchorHeard, type DiffAnchorRequest, type DiffAnchorResponse, type DiffAnchorState,
   type PatchFile, type PatchLine, type SelectedPatchRequest,
 } from "@clarkcant/contracts";
-import type { Database } from "@clarkcant/storage";
+import { latestMessages, type Database } from "@clarkcant/storage";
 
 import { previewSelectedPatch } from "../git-observation.ts";
 import type { NodeServices } from "../services.ts";
@@ -22,8 +22,8 @@ export interface HeldPointer {
   taskId: string;
   revision: SelectedPatchRequest;
   line?: AnchoredDiffLine;
-  /** A request about the line that waits for the person's yes. */
-  pending?: { sentence: string; until: number };
+  /** A request about the line that waits for the person's yes, and what was said back to ask for it. */
+  pending?: { sentence: string; said: string; until: number };
   heard?: DiffAnchorHeard;
   until: number;
 }
@@ -59,6 +59,36 @@ export function dropPointer(services: Pick<PointerHost, "runtime">, conversation
   shelf(services.runtime.db).delete(conversationId);
 }
 
+/**
+ * Whether the read-back is still the last thing in the conversation. What was written after it, by whoever and however,
+ * may ask something else, so a yes said then is not this question's.
+ */
+export function isStillAsked(services: Pick<PointerHost, "runtime">, conversationId: string, pending: { said: string }): boolean {
+  const [last] = latestMessages(services.runtime.db, conversationId, 1);
+  const block = last?.role === "assistant" ? last.blocks[0] : undefined;
+  return block?.type === "text" && block.content === pending.said;
+}
+
+function endQuestion(held: HeldPointer): void {
+  if (held.pending === undefined) return;
+  delete held.pending;
+  delete held.heard;
+}
+
+/**
+ * Ends the wait for a yes where the last message does not show that it ended: a Stop, and a command or a card answer
+ * that may write nothing.
+ */
+export function closeLineQuestion(services: Pick<PointerHost, "runtime">, conversationId: string): void {
+  const held = heldPointer(services, conversationId);
+  if (held !== undefined) endQuestion(held);
+}
+
+/** The emergency stop ends every conversation's wait. */
+export function closeAllLineQuestions(services: Pick<PointerHost, "runtime">): void {
+  for (const held of shelf(services.runtime.db).values()) endQuestion(held);
+}
+
 export function pointerState(services: Pick<PointerHost, "runtime">, conversationId: string): DiffAnchorState {
   const held = heldPointer(services, conversationId);
   // Only the open sheet asks, so "this line" keeps its line for as long as the sheet is on the screen.
@@ -66,7 +96,7 @@ export function pointerState(services: Pick<PointerHost, "runtime">, conversatio
   let heard = held?.heard;
   // "Asking" only while an answer would still be taken for one.
   if (heard?.state === "asking") {
-    if (held?.pending === undefined) heard = undefined;
+    if (held?.pending === undefined || !isStillAsked(services, conversationId, held.pending)) heard = undefined;
     else if (held.pending.until <= Date.now()) heard = { ...heard, state: "expired" };
   }
   return { ...(held?.line && { line: held.line }), ...(heard && { heard }) };

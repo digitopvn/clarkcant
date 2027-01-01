@@ -1018,8 +1018,11 @@ in reach.
   line;
 - before anything is edited, Clark says which line it understood and repeats the request, and waits for yes or no. A
   question about the line is answered straight away;
-- that yes or no is only for what Clark just asked: anything said, any card answered, or Clark carrying on by itself ends
-  the wait, and a word that stops is never an answer;
+- that yes or no is only for what Clark just asked: it is taken only while that question is still the last thing in the
+  conversation. Anything said or written after it, by anyone, a question card answered, or a stop ends the wait, and a
+  word that stops is never an answer. Only a yes makes the change;
+- a request to change the line does not take files with it. Clark says it has done nothing, and the files stay in the
+  composer;
 - closing the sheet forgets the line.
 
 ---
