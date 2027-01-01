@@ -27,6 +27,32 @@ export const runGit: RunGit = (args, cwd, env) =>
       (error, stdout) => (error === null ? resolve(stdout) : reject(error)));
   });
 
+/**
+ * `fetch` and `push` alone get the person's SSH agent, which no other command of the host and no coding agent is given.
+ * Not when the repository's own config names the SSH command: the agent's work could have put a program there, and it
+ * would run with the agent's socket.
+ */
+export function withSshAgent(git: RunGit, source: NodeJS.ProcessEnv = process.env): RunGit {
+  return async (args, cwd, env) => {
+    const socket = source["SSH_AUTH_SOCK"];
+    if (socket === undefined || (args[0] !== "fetch" && args[0] !== "push")) return git(args, cwd, env);
+    // Unset makes git exit non-zero, which is the ordinary case.
+    const scope = await git(["config", "--show-scope", "--get", "core.sshCommand"], cwd, env).catch(() => "");
+    return git(args, cwd, /^(?:local|worktree)\s/u.test(scope) ? env : { ...env, SSH_AUTH_SOCK: socket });
+  };
+}
+
+/** What the card says. File names are the agent's, so none may add a line or turn the text around. */
+export function publicationDescription(
+  locale: "vi" | "en", input: { commit: string; branch: string; repository: string; files: readonly string[] },
+): string {
+  const { commit, branch, repository, files } = input;
+  const listed = files.slice(0, 12).map((name) => name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ")).join(", ") + (files.length > 12 ? ", …" : "");
+  return locale === "vi"
+    ? `Đẩy commit ${commit.slice(0, 12)} lên nhánh ${branch} của ${repository} và mở pull request nháp. Tệp thay đổi (${String(files.length)}): ${listed}`
+    : `Push commit ${commit.slice(0, 12)} to the branch ${branch} of ${repository} and open a draft pull request. Changed files (${String(files.length)}): ${listed}`;
+}
+
 /** Where the default branch fetched from `origin` is kept. It is fetched again before every use, never trusted as found. */
 const BASE_REF = "refs/clarkcant/base";
 
@@ -67,6 +93,8 @@ export interface PublishInput {
   gh: RunGh;
   /** Whether an emergency stop holds now. Asked again before each thing that leaves the node. */
   stopped?: () => boolean;
+  /** The commit the person approved. With it nothing is committed: the copy must be exactly what they were shown. */
+  approved?: string;
 }
 
 export function pullRequestDescription(input: Pick<PublishInput, "evidence" | "agent" | "said">): string {
@@ -87,10 +115,14 @@ const titleOf = (hypothesisId: string): string => `fix: address a recurring weak
 /** Commit what the agent left, then check everything a push would make public. Nothing leaves the node here. */
 export async function reviewImprovement(input: Omit<PublishInput, "gh" | "evidence" | "agent" | "said">): Promise<Review> {
   const held = (reason: HeldReason): Review => ({ kind: "held", reason });
-  const git = (...args: string[]): Promise<string> => (input.git ?? runGit)(args, input.path, input.env);
+  const run = withSshAgent(input.git ?? runGit);
+  const git = (...args: string[]): Promise<string> => run(args, input.path, input.env);
   const lines = (text: string): string[] => text.split("\n").map((line) => line.trim()).filter((line) => line !== "");
   try {
-    if ((await git("status", "--porcelain")).trim() !== "") {
+    const dirty = (await git("status", "--porcelain")).trim() !== "";
+    if (input.approved !== undefined) {
+      if (dirty || (await git("rev-parse", "--verify", "HEAD^{commit}")).trim() !== input.approved) return held("changed-since-asked");
+    } else if (dirty) {
       await git("add", "-A");
       await git("commit", "-m", titleOf(input.hypothesisId));
     }
@@ -127,7 +159,7 @@ export async function sendImprovement(input: PublishInput, commit: string): Prom
   const held = (reason: HeldReason): Publication => ({ kind: "held", reason });
   if (input.stopped?.()) return held("stopped");
   try {
-    await (input.git ?? runGit)(["push", "origin", `${commit}:refs/heads/${input.branch}`], input.path, input.env);
+    await withSshAgent(input.git ?? runGit)(["push", "origin", `${commit}:refs/heads/${input.branch}`], input.path, input.env);
   } catch {
     return held("push-failed");
   }

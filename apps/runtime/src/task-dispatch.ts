@@ -85,7 +85,7 @@ import { commandEnvironment } from "./child-env.ts";
 import { coreImprovementCommandRefusal, evidenceOf, PR_BODY_FILE } from "./core-improvement.ts";
 import { type RunGh, checkPullRequest, pullRequestNews, pullRequestText, runGh } from "./core-improvement-pull-request.ts";
 import {
-  type PublishPayload, type RunGit, heldText, publishDigest, publishPayload, reviewImprovement, sendImprovement,
+  type PublishPayload, type RunGit, heldText, publicationDescription, publishDigest, publishPayload, reviewImprovement, sendImprovement,
 } from "./core-improvement-publish.ts";
 import { madeReadmeDraft } from "./delegated-inputs.ts";
 import { hostText } from "./host-text.ts";
@@ -2345,10 +2345,9 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         taskId: task.taskId, head, commit: review.commit, path: tree.path, branch: input.branch, repository: input.repository, agent, said,
       });
       const vi = ownersLocale() === "vi";
-      const listed = review.files.slice(0, 12).join(", ") + (review.files.length > 12 ? ", …" : "");
-      const description = fitHead(vi
-        ? `Đẩy commit ${review.commit.slice(0, 12)} lên nhánh ${input.branch} của ${input.repository} và mở pull request nháp. Tệp thay đổi (${String(review.files.length)}): ${listed}`
-        : `Push commit ${review.commit.slice(0, 12)} to the branch ${input.branch} of ${input.repository} and open a draft pull request. Changed files (${String(review.files.length)}): ${listed}`, 2_000);
+      const description = fitHead(publicationDescription(ownersLocale(), {
+        commit: review.commit, branch: input.branch, repository: input.repository, files: review.files,
+      }), 2_000);
       const approval = requestApproval(coordination(), {
         operationDigest: publishDigest(payload), operationDescription: description, effectCategory: "external-write", ttlMs: PUBLISH_APPROVAL_TTL_MS,
       });
@@ -2378,9 +2377,10 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     publishing.add(task.taskId);
     try {
       if (publicationAllowed(task, principalId).kind === "deny" || publicationStopped()) return heldPublication(principalId, task.taskId, "policy");
-      const review = await reviewImprovement(input);
+      // Open again until it ends: a restart from here on is reported.
+      recordPublication(principalId, task.taskId, "approved", "done");
+      const review = await reviewImprovement({ ...input, approved: payload.commit });
       if (review.kind === "held") return heldPublication(principalId, task.taskId, review.reason);
-      if (review.commit !== payload.commit) return heldPublication(principalId, task.taskId, "changed-since-asked");
       return await send(principalId, task, payload.path, payload.head, review.commit, payload.agent, payload.said);
     } finally {
       publishing.delete(task.taskId);
@@ -2398,7 +2398,8 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       deps.conductor.db,
       `SELECT task_id FROM tasks WHERE state = 'succeeded' AND updated_at >= ?
           AND json_extract(origin, '$.coreImprovement') IS NOT NULL AND json_extract(origin, '$.codingAgent') IS NOT NULL
-          AND NOT EXISTS (SELECT 1 FROM audit_log WHERE ref = tasks.task_id AND summary LIKE 'task %: publication %')`,
+          AND COALESCE((SELECT summary FROM audit_log WHERE ref = tasks.task_id AND summary LIKE 'task %: publication %'
+                         ORDER BY rowid DESC LIMIT 1), 'publication approved') LIKE '%publication approved'`,
       since,
     );
     for (const { task_id: taskId } of left) {
