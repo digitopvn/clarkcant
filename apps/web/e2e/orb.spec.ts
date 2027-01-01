@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { expect, type Page } from "@playwright/test";
-import { test } from "./layout-journeys.ts";
+import { STAGE_RUN, test } from "./layout-journeys.ts";
 
 /**
  * Orb personalization, in a browser.
@@ -243,13 +243,20 @@ const previewCanvas = (page: Page) => page.locator(".cc-orb-preview-canvas");
  * A WebGL canvas cannot be read back without asking the renderer to keep its buffer, so the claim "the orb
  * is still" is checked the way a person would check it: by looking twice.
  */
-async function looksStill(page: Page, selector: string): Promise<boolean> {
+async function looksStill(page: Page, selector: string, css: "running" | "held" = "running"): Promise<boolean> {
   const target = page.locator(selector).first();
-  const first = await target.screenshot();
+  const animations = css === "held" ? "disabled" : "allow";
+  const first = await target.screenshot({ animations });
   await page.waitForTimeout(600);
-  const second = await target.screenshot();
+  const second = await target.screenshot({ animations });
   return first.equals(second);
 }
+
+/** The large orb: on the classic start screen, or at the centre of the stage, where it stays through a conversation. */
+const HERO_ORB = STAGE_RUN ? ".cc-onstage-orb canvas[data-orb]" : ".cc-empty-orb[data-orb]";
+const HERO_BOX = STAGE_RUN ? ".cc-onstage-orb" : ".cc-stage-orb";
+/** The stage's aura breathes behind the orb with CSS. A stillness check about the orb's own drawing holds that. */
+const heroLooksStill = (page: Page): Promise<boolean> => looksStill(page, HERO_ORB, STAGE_RUN ? "held" : "running");
 
 test("a style chosen in Settings changes the orb at once, keeps its colours in the preview, and survives a reload", async ({
   page,
@@ -588,11 +595,11 @@ async function withRenderer(page: Page, name: string): Promise<void> {
 
 /** Measure the buffer the settled hero actually uses. Forcing a resize here would mask a stale entrance size. */
 async function heroBuffer(page: Page): Promise<{ buffer: number; shown: number }> {
-  return page.evaluate(() => {
-    const canvas = document.querySelector<HTMLCanvasElement>(".cc-empty-orb[data-orb]");
+  return page.evaluate((selector) => {
+    const canvas = document.querySelector<HTMLCanvasElement>(selector);
     if (canvas === null) throw new Error("the hero orb is not on the page");
     return { buffer: canvas.width, shown: canvas.getBoundingClientRect().width };
-  });
+  }, HERO_ORB);
 }
 
 /**
@@ -604,11 +611,14 @@ async function heroBuffer(page: Page): Promise<{ buffer: number; shown: number }
 async function heroSettled(page: Page): Promise<void> {
   await expect
     .poll(() =>
-      page.evaluate(() => {
-        const stage = document.querySelector(".cc-stage-orb");
+      page.evaluate((selector) => {
+        const stage = document.querySelector(selector);
         if (stage === null) return -1;
-        return stage.getAnimations({ subtree: true }).filter((animation) => animation.playState === "running").length;
-      }),
+        // The stage's aura repeats for as long as the orb is shown, so only what ends is waited for.
+        return stage
+          .getAnimations({ subtree: true })
+          .filter((animation) => animation.playState === "running" && animation.effect?.getComputedTiming().iterations !== Infinity).length;
+      }, HERO_BOX),
     )
     .toBe(0);
 }
@@ -628,22 +638,28 @@ async function composerGlow(page: Page): Promise<{ name: string; timing: string 
   });
 }
 
+/** The light around the classic composer keeps the orb's pace. The stage draws none. */
+async function expectGlow(page: Page, expected: { name: string; timing?: string }): Promise<void> {
+  if (STAGE_RUN) await expect(page.locator(".cc-composer-glow")).toBeHidden();
+  else expect(await composerGlow(page)).toEqual(expect.objectContaining(expected));
+}
+
 /** Leave the compositor idle between software draws, as it is in the app. */
 async function softwareDrawRate(page: Page): Promise<number> {
-  return page.evaluate(async () => {
-    const canvas = document.querySelector<HTMLCanvasElement & { __orbDraws?: number }>(".cc-empty-orb[data-orb]");
+  return page.evaluate(async (selector) => {
+    const canvas = document.querySelector<HTMLCanvasElement & { __orbDraws?: number }>(selector);
     if (canvas === null) throw new Error("the hero orb is not on the page");
     const before = canvas.__orbDraws ?? 0;
     const started = performance.now();
     await new Promise((resolve) => setTimeout(resolve, 2000));
     return ((canvas.__orbDraws ?? 0) - before) / ((performance.now() - started) / 1000);
-  });
+  }, HERO_ORB);
 }
 
 /** Count complete intervals between browser frames, with the first callback as the baseline. */
 async function gpuFrames(page: Page): Promise<{ rate: number; frames: number; draws: number; irregular: number }> {
-  return page.evaluate(async () => {
-    const canvas = document.querySelector<HTMLCanvasElement & { __orbDraws?: number }>(".cc-empty-orb[data-orb]");
+  return page.evaluate(async (selector) => {
+    const canvas = document.querySelector<HTMLCanvasElement & { __orbDraws?: number }>(selector);
     if (canvas === null) throw new Error("the hero orb is not on the page");
     const nextFrame = () => new Promise<number>((resolve) => requestAnimationFrame(() => resolve(performance.now())));
     const started = await nextFrame();
@@ -661,11 +677,12 @@ async function gpuFrames(page: Page): Promise<{ rate: number; frames: number; dr
     } while (elapsed < 2000);
     const draws = previous - before;
     return { rate: draws * 1000 / elapsed, frames, draws, irregular };
-  });
+  }, HERO_ORB);
 }
 
 test.describe("the orb's frame budget follows what draws its WebGL", () => {
-  test.use({ viewport: { width: 1280, height: 800 } });
+  // The stage's large orb is its own with the chat closed: beside an open chat it is a small one of one size.
+  test.use({ viewport: { width: 1280, height: 800 }, stageChat: "closed" });
 
   for (const renderer of ["gpu", "software"] as const) {
     for (const motion of ["full", "reduced"] as const) {
@@ -673,13 +690,14 @@ test.describe("the orb's frame budget follows what draws its WebGL", () => {
         if (motion === "reduced") await page.emulateMedia({ reducedMotion: "reduce" });
         await withRenderer(page, renderer === "gpu" ? "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060)" : "Google SwiftShader");
         await openApp(page);
-        const stage = page.locator(".cc-stage-orb");
-        const orb = stage.locator("canvas[data-orb='gl']");
+        const orb = page.locator(HERO_BOX).locator("canvas[data-orb='gl']");
         await expect(orb).toHaveAttribute("data-orb-renderer", renderer);
         await expect(orb).toHaveAttribute("data-orb-motion", motion);
         const canvas = await orb.evaluateHandle((element) => element);
         const settledSize = async (docked: boolean) => {
-          await expect(stage).toHaveAttribute("data-docked", String(docked));
+          // Classic docks its orb into the conversation; the stage's grows in place.
+          if (STAGE_RUN) await expect(page.locator(".cc-shell")).toHaveAttribute("data-view", docked ? "conversation" : "hero");
+          else await expect(page.locator(HERO_BOX)).toHaveAttribute("data-docked", String(docked));
           await heroSettled(page);
           expect(await orb.evaluate((element, original) => element === original, canvas)).toBe(true);
           const size = await heroBuffer(page);
@@ -703,7 +721,7 @@ test.describe("the orb's frame budget follows what draws its WebGL", () => {
     mkdirSync(EVIDENCE, { recursive: true });
     await withRenderer(page, "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)");
     await openApp(page);
-    const hero = page.locator(".cc-empty-orb[data-orb]");
+    const hero = page.locator(HERO_ORB);
     await expect(hero).toHaveAttribute("data-orb", "gl");
     await expect(hero).toHaveAttribute("data-orb-renderer", "software");
     await expect(page.locator(".cc-orb[data-orb]").first()).toHaveAttribute("data-orb-renderer", "software");
@@ -715,7 +733,7 @@ test.describe("the orb's frame budget follows what draws its WebGL", () => {
     const rate = await softwareDrawRate(page);
     expect(rate).toBeGreaterThan(8);
     expect(rate).toBeLessThanOrEqual(21);
-    expect(await looksStill(page, ".cc-empty-orb[data-orb]")).toBe(false);
+    expect(await heroLooksStill(page)).toBe(false);
 
     // Drawn into a buffer half its size on screen, which the browser scales up.
     const size = await heroBuffer(page);
@@ -723,15 +741,15 @@ test.describe("the orb's frame budget follows what draws its WebGL", () => {
     await page.screenshot({ path: join(EVIDENCE, "orb-09-software-renderer-1280.png") });
 
     // The composer's light still travels, but steps round about fifteen times a second instead of on every display frame.
-    expect(await composerGlow(page)).toEqual({ name: "cc-glow-orbit", timing: "steps(108)" });
+    await expectGlow(page, { name: "cc-glow-orbit", timing: "steps(108)" });
   });
 
   test("under reduced motion the CPU orb resizes without animating and the composer glow rests", async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await withRenderer(page, "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)");
     await openApp(page);
-    await expect(page.locator(".cc-empty-orb[data-orb]")).toHaveAttribute("data-orb-renderer", "software");
-    expect((await composerGlow(page)).name).toBe("none");
+    await expect(page.locator(HERO_ORB)).toHaveAttribute("data-orb-renderer", "software");
+    await expectGlow(page, { name: "none" });
 
     // With no transform transition, a changed layout must still update the one still frame.
     const initial = await heroBuffer(page);
@@ -741,22 +759,22 @@ test.describe("the orb's frame budget follows what draws its WebGL", () => {
       const size = await heroBuffer(page);
       return size.buffer - Math.round(size.shown * 0.5);
     }).toBe(0);
-    expect(await looksStill(page, ".cc-empty-orb[data-orb]")).toBe(true);
+    expect(await looksStill(page, HERO_ORB)).toBe(true);
   });
 
   test("with no WebGL at all, the orb says so and the composer glow steps as it does on the CPU", async ({ page }) => {
     await withoutWebgl(page);
     await openApp(page);
-    const hero = page.locator(".cc-empty-orb[data-orb]");
+    const hero = page.locator(HERO_ORB);
     // The orb's own fallback is unchanged: the still gradient, with the reason published beside it.
     await expect(hero).toHaveAttribute("data-orb", "fallback");
     await expect(hero).toHaveAttribute("data-orb-reason", /did not provide a WebGL context/);
     // No frame budget to spend: what stands in for the orb is a still picture.
     await heroSettled(page);
-    expect(await looksStill(page, ".cc-empty-orb[data-orb]")).toBe(true);
+    expect(await heroLooksStill(page)).toBe(true);
     await expect(hero).toHaveAttribute("data-orb-renderer", "none");
     await expect(page.locator(".cc-orb[data-orb]").first()).toHaveAttribute("data-orb-renderer", "none");
-    expect(await composerGlow(page)).toEqual({ name: "cc-glow-orbit", timing: "steps(108)" });
+    await expectGlow(page, { name: "cc-glow-orbit", timing: "steps(108)" });
   });
 
   test("with WebGL present but the orb's shader refused, no renderer is named and the glow keeps its pace", async ({ page }) => {
@@ -768,28 +786,28 @@ test.describe("the orb's frame budget follows what draws its WebGL", () => {
       } as typeof getShaderParameter;
     });
     await openApp(page);
-    const hero = page.locator(".cc-empty-orb[data-orb]");
+    const hero = page.locator(HERO_ORB);
     await expect(hero).toHaveAttribute("data-orb", "fallback");
     await expect(hero).toHaveAttribute("data-orb-reason", /shader/);
     // The failure says nothing about the machine, so no budget is claimed and the composer's light is as designed.
     await expect(page.locator("canvas[data-orb-renderer]")).toHaveCount(0);
     await heroSettled(page);
-    expect(await looksStill(page, ".cc-empty-orb[data-orb]")).toBe(true);
-    expect(await composerGlow(page)).toEqual({ name: "cc-glow-orbit", timing: "linear" });
+    expect(await heroLooksStill(page)).toBe(true);
+    await expectGlow(page, { name: "cc-glow-orbit", timing: "linear" });
   });
 
   test("with no WebGL under reduced motion, the composer glow still rests", async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await withoutWebgl(page);
     await openApp(page);
-    await expect(page.locator(".cc-empty-orb[data-orb]")).toHaveAttribute("data-orb-renderer", "none");
-    expect((await composerGlow(page)).name).toBe("none");
+    await expect(page.locator(HERO_ORB)).toHaveAttribute("data-orb-renderer", "none");
+    await expectGlow(page, { name: "none" });
   });
 
   test("a GPU keeps the orb on every display frame at full resolution", async ({ page }) => {
     await withRenderer(page, "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0, D3D11)");
     await openApp(page);
-    const hero = page.locator(".cc-empty-orb[data-orb]");
+    const hero = page.locator(HERO_ORB);
     await expect(hero).toHaveAttribute("data-orb-renderer", "gpu");
     await heroSettled(page);
     const size = await heroBuffer(page);
@@ -801,7 +819,7 @@ test.describe("the orb's frame budget follows what draws its WebGL", () => {
     expect(sample.rate, JSON.stringify(sample)).toBeGreaterThan(22);
     expect(await heroBuffer(page)).toEqual(size);
     // The composer glow is exactly as designed: a smooth orbit on every display frame.
-    expect(await composerGlow(page)).toEqual({ name: "cc-glow-orbit", timing: "linear" });
+    await expectGlow(page, { name: "cc-glow-orbit", timing: "linear" });
   });
 });
 
@@ -852,24 +870,28 @@ test("the agent state follows a real turn", async ({ page }) => {
  * The claim is therefore about the canvas rather than about the pixels: the element is the same element and there
  * are no additional WebGL contexts after the pointer has moved across the orb.
  */
-test("the orb is not rebuilt while the pointer moves across it", async ({ page }) => {
-  await countedOrbContexts(page);
-  await openApp(page);
+test.describe(() => {
+  test.use({ stageChat: "closed" });
 
-  const orb = page.locator("canvas.cc-empty-orb[data-orb='gl']");
-  await expect(orb).toBeVisible({ timeout: 20_000 });
-  await heroSettled(page);
-  const canvas = await orb.evaluateHandle((element) => element);
-  const before = await orbContexts(page);
-  expect(before).toBeGreaterThan(0);
+  test("the orb is not rebuilt while the pointer moves across it", async ({ page }) => {
+    await countedOrbContexts(page);
+    await openApp(page);
 
-  const box = await orb.boundingBox();
-  if (box === null) throw new Error("the orb has no box");
-  // A sweep rather than a single move: one event would not show a per-event rebuild.
-  for (let step = 0; step <= 20; step += 1) {
-    await page.mouse.move(box.x + (box.width * step) / 20, box.y + box.height / 2);
-  }
+    const orb = page.locator(`${HERO_BOX} canvas[data-orb='gl']`);
+    await expect(orb).toBeVisible({ timeout: 20_000 });
+    await heroSettled(page);
+    const canvas = await orb.evaluateHandle((element) => element);
+    const before = await orbContexts(page);
+    expect(before).toBeGreaterThan(0);
 
-  expect(await orb.evaluate((element, original) => element === original, canvas)).toBe(true);
-  expect(await orbContexts(page)).toBe(before);
+    const box = await orb.boundingBox();
+    if (box === null) throw new Error("the orb has no box");
+    // A sweep rather than a single move: one event would not show a per-event rebuild.
+    for (let step = 0; step <= 20; step += 1) {
+      await page.mouse.move(box.x + (box.width * step) / 20, box.y + box.height / 2);
+    }
+
+    expect(await orb.evaluate((element, original) => element === original, canvas)).toBe(true);
+    expect(await orbContexts(page)).toBe(before);
+  });
 });
