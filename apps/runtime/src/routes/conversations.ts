@@ -1673,7 +1673,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       const parsed = readJson(request);
       if (!parsed.ok) return parsed.response;
       const conversationId =
-        deps.newConversationId?.() ?? `conv_${runtime.identity.nodeId.slice(5, 13)}_${Date.now().toString(36)}`;
+        deps.newConversationId?.() ?? `conv_${runtime.identity.nodeId.slice(5, 13)}_${Date.now().toString(36)}${randomBytes(3).toString("hex")}`;
       const title = typeof parsed.value.title === "string" ? parsed.value.title.slice(0, 200) : undefined;
       createConversation(runtime.db, {
         conversationId,

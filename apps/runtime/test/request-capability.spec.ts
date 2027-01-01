@@ -585,6 +585,13 @@ describe("a background task parked on a capability", () => {
     return { conversationId, taskId: task.taskId };
   }
 
+  it("opens two conversations made within the same millisecond", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
+    const made = [await conversation(), await conversation()];
+    clock.mockRestore();
+    expect(new Set(made).size).toBe(2);
+  });
+
   it("raises the question once, may be allowed for the task, and runs after the yes", async () => {
     const ran: string[] = [];
     services.conductor.runTask = ({ taskId }) => void ran.push(taskId);
