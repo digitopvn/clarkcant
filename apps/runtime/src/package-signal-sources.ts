@@ -1,6 +1,6 @@
 import { join } from "node:path";
 
-import { installedSignalSources, installedSource, listInstalledPackages, readDirectory, type InstalledPackageView } from "@clarkcant/core";
+import { installedSignalSources, installedSource, listInstalledPackages, readDirectory, withInstalledBuiltIns, type InstalledPackageView } from "@clarkcant/core";
 import { declaredSourceId, declaredTopicPrefix, type DeclaredSource } from "@clarkcant/signal-sources";
 import { allRows, payloadDigest, type Database, type JsonValue } from "@clarkcant/storage";
 
@@ -62,8 +62,6 @@ export function packageSignalSources(deps: PackageSignalDeps, wanted?: string): 
 }
 
 function readSources(deps: PackageSignalDeps): PackageSignalSource[] {
-  const index = readDirectory({ env: process.env, dataDir: deps.dataDir });
-  if (index.kind !== "configured") return [];
   // Only the columns this reads are used; listing creates nothing, so no id is ever asked for.
   const installed = listInstalledPackages({
     db: deps.db,
@@ -71,6 +69,8 @@ function readSources(deps: PackageSignalDeps): PackageSignalSource[] {
     now: () => new Date().toISOString() as never,
     newId: (prefix) => prefix,
   });
+  const index = withInstalledBuiltIns(readDirectory({ env: process.env, dataDir: deps.dataDir }), installed, join(deps.dataDir, "package-cache"));
+  if (index.kind !== "configured") return [];
   const found: PackageSignalSource[] = [];
   for (const pkg of installed) {
     const listed = entryFor(index.entries, pkg);

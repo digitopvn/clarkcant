@@ -92,6 +92,7 @@ import {
   unpinInstance,
   type UnavailableCapability,
   widgetOwner,
+  withInstalledBuiltIns,
 } from "@clarkcant/core";
 import {
   type Database,
@@ -333,7 +334,6 @@ function frameOffscreen(
 }
 
 export function locateIsolatedFrame(runtime: { dataDir: string; db: Database; identity: { nodeId: string } }, widgetId: string) {
-  const index = readNodeDirectory(runtime.dataDir);
   /*
    * The version this node is running comes first. A directory lists every version it knows, and after a rollback the
    * newest listing is not what is installed: the frame must load the code of the active generation, or rolling back
@@ -350,6 +350,8 @@ export function locateIsolatedFrame(runtime: { dataDir: string; db: Database; id
   const otherVersionActive = (entry: DirectoryEntry) =>
     !isActive(entry) && idsOf(entry).some((id) => activePackages.has(id));
   const cacheRoot = join(runtime.dataDir, "package-cache");
+  // A built-in is described from the copy it runs, whatever is listed for it now.
+  const index = withInstalledBuiltIns(readNodeDirectory(runtime.dataDir), generations, cacheRoot);
   /*
    * A local package an active generation installed is read from that generation's snapshot, never from its path. A
    * listing that no longer names what that generation installed is withheld, not read from the path.

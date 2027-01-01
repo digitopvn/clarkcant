@@ -1,18 +1,25 @@
-import { readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-import { declaredReachIsEmpty, declaredReachOf, directoryEntrySchema, type DirectoryEntry, type PackageManifest } from "@clarkcant/contracts";
+import {
+  declaredReachIsEmpty,
+  declaredReachOf,
+  directoryEntrySchema,
+  type DirectoryEntry,
+  type PackageGeneration,
+  type PackageManifest,
+} from "@clarkcant/contracts";
 
 import { directoryEntryOf } from "./directory-entry-of.ts";
-import type { DirectoryIndexState, DirectoryOrigin, DirectorySourceStatus } from "./directory-index.ts";
-import { digestOfDirectory, localPackageSkip } from "./package-fetch.ts";
+import { listingKey, type DirectoryIndexState, type DirectoryOrigin, type DirectorySourceStatus } from "./directory-index.ts";
+import { cachedLocalSnapshotPath, digestOfDirectory, localPackageSkip } from "./package-fetch.ts";
 import { readPackage } from "./widget-package.ts";
 
 /**
  * The packages that ship with the app, listed as one more directory source.
  *
- * A node installs them itself, through the same install path as any other listing: this module only says what the
- * app's own folder holds. It grants nothing. The list is reviewed like code, and a package on it that asks for anything
+ * A node installs them itself, through the same install path as any other listing: this module says what the app's own
+ * folder holds, and lists an installed one from the copy it runs (`withInstalledBuiltIns`). It grants nothing. The list is reviewed like code, and a package on it that asks for anything
  * beyond its own sandbox is not listed at all, so shipping a package can never widen what runs on a node unasked.
  */
 
@@ -140,5 +147,83 @@ export function readBundledDirectory(root: string): { status: DirectorySourceSta
   return {
     status: { origin, state: "ready", entryCount: entries.length },
     state: { kind: "configured", directory: origin.label, entries },
+  };
+}
+
+type InstalledGeneration = Pick<PackageGeneration, "packageId" | "version" | "digest" | "snapshotDigest" | "directorySource">;
+
+/**
+ * The folder holding the copy an installed built-in runs: its own snapshot, whatever the app ships or a directory lists
+ * now. Undefined for any other package, and for a built-in whose snapshot left the cache.
+ */
+export function installedBuiltInRoot(
+  generation: Pick<InstalledGeneration, "snapshotDigest" | "directorySource">,
+  cacheRoot: string,
+): string | undefined {
+  if (generation.directorySource?.id !== BUNDLED_DIRECTORY_SOURCE.id || generation.snapshotDigest === undefined) return undefined;
+  const path = cachedLocalSnapshotPath(cacheRoot, generation.snapshotDigest);
+  return path !== undefined && existsSync(path) ? path : undefined;
+}
+
+// A snapshot is named by its content, so what it lists never changes.
+const installedListingsBySnapshot = new Map<string, DirectoryEntry>();
+
+function installedListing(generation: InstalledGeneration, path: string): DirectoryEntry | undefined {
+  const key = `${path}\n${generation.digest}`;
+  const known = installedListingsBySnapshot.get(key);
+  if (known !== undefined) return known;
+  try {
+    const { manifest, problems } = readPackage(path);
+    if (problems.length > 0 || manifest.publisher === undefined) return undefined;
+    const parsed = directoryEntrySchema.safeParse(
+      directoryEntryOf(manifest, {
+        source: { kind: "local", path },
+        publisher: manifest.publisher,
+        sizeBytes: sizeOfDirectory(path, localPackageSkip(path)),
+        digest: generation.digest,
+      }),
+    );
+    if (!parsed.success) return undefined;
+    installedListingsBySnapshot.set(key, parsed.data);
+    return parsed.data;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * `index` as a node reads its installed packages through it: every active built-in is listed with the copy it runs.
+ *
+ * A listing is what locates an installed package's files and describes them. A built-in's listing changes under it
+ * whenever the app is updated, and can go away (`CC_BUILTIN_PACKAGES=off`, or another source listing the same id), and
+ * none of that may stop the copy already installed before a new one is. So where `index` does not list exactly what the
+ * generation installed, that version's listing is made from the generation's snapshot instead.
+ *
+ * For readers of installed packages only. What can be installed is still read from `index` itself.
+ */
+export function withInstalledBuiltIns(
+  index: DirectoryIndexState,
+  generations: readonly InstalledGeneration[],
+  cacheRoot: string,
+): DirectoryIndexState {
+  let entries = index.kind === "configured" ? index.entries : [];
+  const added: DirectoryEntry[] = [];
+  for (const generation of generations) {
+    const path = installedBuiltInRoot(generation, cacheRoot);
+    if (path === undefined) continue;
+    const sameVersion = (entry: DirectoryEntry) => entry.packageId === generation.packageId && entry.version === generation.version;
+    if (entries.some((entry) => sameVersion(entry) && entry.digest === generation.digest && entry.source.kind === "local")) continue;
+    const listed = installedListing(generation, path);
+    if (listed === undefined) continue;
+    entries = entries.filter((entry) => !sameVersion(entry));
+    added.push(listed);
+  }
+  if (added.length === 0) return index;
+  const origins = new Map(index.kind === "configured" ? index.origins : []);
+  for (const entry of added) origins.set(listingKey(entry), BUNDLED_DIRECTORY_SOURCE);
+  return {
+    ...(index.kind === "configured" ? index : { kind: "configured" as const, directory: BUNDLED_DIRECTORY_SOURCE.label }),
+    entries: [...entries, ...added],
+    origins,
   };
 }

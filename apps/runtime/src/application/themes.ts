@@ -23,6 +23,7 @@ import { readDirectory,
   installedSource,
   notInstalledAsListedMessage,
   type InstalledPackageView,
+  withInstalledBuiltIns,
 } from "@clarkcant/core";
 import { CLARK_THEME, customizedTheme, themeDrawProblem, type ThemeDrawProblem } from "@clarkcant/design-tokens";
 import { type Database } from "@clarkcant/storage";
@@ -97,8 +98,8 @@ export function entryFor(entries: readonly DirectoryEntry[], installed: Installe
 
 export function readThemeRegistry(deps: ThemeRegistryDeps): ThemeRegistry {
   const installed = listInstalledPackages({ db: deps.db, nodeId: deps.nodeId, now: nowInstant, newId: deps.newId });
-  const index = readDirectory({ env: process.env, dataDir: deps.dataDir });
   const cacheRoot = join(deps.dataDir, "package-cache");
+  const index = withInstalledBuiltIns(readDirectory({ env: process.env, dataDir: deps.dataDir }), installed, cacheRoot);
 
   const themes: ThemeListingView[] = [CLARK_LISTING];
   const problems: ThemeProblemView[] = [];

@@ -12,6 +12,7 @@ import {
   resolveFrameAncestors,
   widgetDocument,
   widgetDocumentPolicy,
+  withInstalledBuiltIns,
 } from "@clarkcant/core";
 import type { Database } from "@clarkcant/storage";
 
@@ -114,7 +115,10 @@ export function handleWidgetServingRoutes(deps: WidgetServingRouteDeps): Gateway
   });
   if (appDocument !== undefined) return appDocument;
 
-  const index = readNodeDirectory(deps.runtime.dataDir);
+  const generations = activeGenerations({ db: deps.runtime.db, nodeId: deps.runtime.identity.nodeId });
+  const cacheRoot = join(deps.runtime.dataDir, "package-cache");
+  // A built-in is served from the copy it runs, whatever is listed for it now.
+  const index = withInstalledBuiltIns(readNodeDirectory(deps.runtime.dataDir), generations, cacheRoot);
   if (index.kind !== "configured") {
     return fail(409, index.kind === "not-configured" ? "NO_DIRECTORY" : "DIRECTORY_UNREADABLE", index.reason);
   }
@@ -123,8 +127,6 @@ export function handleWidgetServingRoutes(deps: WidgetServingRouteDeps): Gateway
    * listing that no longer names what that generation installed is withheld rather than read from the path, and is
    * refused the way the files route refuses it.
    */
-  const generations = activeGenerations({ db: deps.runtime.db, nodeId: deps.runtime.identity.nodeId });
-  const cacheRoot = join(deps.runtime.dataDir, "package-cache");
   const installed = installedDirectoryEntries(index.entries, generations, cacheRoot);
   const names = (candidate: DirectoryEntry) => candidate.packageId === grant.packageId && candidate.version === grant.version;
   const entry = installed.entries.find(names);
