@@ -137,7 +137,9 @@ function installGhShim(): string {
       // A GitHub that takes the request and never answers, while a test has left `hang` beside the shim.
       'if (args[0] === "pr" && args[1] === "create" && existsSync(join(here, "hang"))) { writeFileSync(join(here, "hanging.pid.tmp"), String(process.pid)); renameSync(join(here, "hanging.pid.tmp"), join(here, "hanging.pid")); setInterval(() => {}, 1000); }',
       `else if (args[0] === "pr" && args[1] === "create") { process.stdout.write(${JSON.stringify(`${PR_URL}\n`)}); process.exit(0); }`,
-      'else if (args[0] === "pr" && args[1] === "list") { process.stdout.write(JSON.stringify([{ url: "https://github.com/" + args[3] + "/pull/42", isDraft: true, state: "OPEN", body: "", statusCheckRollup: [] }])); process.exit(0); }',
+      'else if (args[0] === "pr" && args[1] === "list") { process.stdout.write(JSON.stringify([{ url: "https://github.com/" + args[3] + "/pull/42", isDraft: true, state: "OPEN", body: "", statusCheckRollup: [], isCrossRepository: false, baseRefName: "main" }])); process.exit(0); }',
+      // The repository itself, asked for its default branch so that only a pull request into it is read.
+      'else if (args[0] === "api" && /^repos\\/[^/]+\\/[^/]+$/.test(args[1])) { process.stdout.write(JSON.stringify({ default_branch: "main" })); process.exit(0); }',
       'else { process.stderr.write("gh shim: unexpected call\\n"); process.exit(1); }',
       "",
     ].join("\n"),
@@ -798,8 +800,8 @@ describe("an improvement the person picked becomes a draft pull request on Clark
     if (process.platform !== "win32") {
       await waitUntil(() => (assistantTexts(conversationId).join("\n").includes("https://github.com/digitopvn/clarkcant/pull/42") ? true : undefined), 20_000, () => assistantTexts(conversationId).join("\n"));
     }
-    // The host's own question to GitHub comes after the worker's one pull request.
-    expect(ghCalls().map((call) => call.args.slice(0, 3))).toEqual([["pr", "create", "--draft"], ["pr", "list", "--repo"]]);
+    // The host's own questions to GitHub come after the worker's one pull request.
+    expect(ghCalls().map((call) => call.args.slice(0, 3))).toEqual([["pr", "create", "--draft"], ["api", "repos/digitopvn/clarkcant"], ["pr", "list", "--repo"]]);
     // The title arrived as one word and the description with both sections, through the shell of this platform.
     expect(ghCalls()[0]?.args).toContain("improve the greeting");
     expect(ghCalls()[0]?.body).toBe("Evidence: assistant-failed:rt_one\nVerification: checked by hand\n");
