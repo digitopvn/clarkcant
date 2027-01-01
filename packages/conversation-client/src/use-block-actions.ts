@@ -601,6 +601,13 @@ export function commandPresses(deps: CommandPressDeps): CommandPresses {
           (error: unknown) => settleThis({ status: "failed", message: fillMessage(t("commandCard.skill.failed"), { reason: refusalReason(error) }) }),
         );
         return;
+      case "set-execution-mode":
+        settleThis({ status: "pending" });
+        void client.writePreference("execution.mode", action.mode).then(
+          () => settleThis({ status: "done", message: t("commandCard.mode.switched") }),
+          (error: unknown) => settleThis({ status: "failed", message: fillMessage(t("commandCard.mode.failed"), { reason: refusalReason(error) }) }),
+        );
+        return;
       case "revoke-permission":
         settleThis({ status: "pending" });
         void client.revokePermissionGrant(action.grantId).then(

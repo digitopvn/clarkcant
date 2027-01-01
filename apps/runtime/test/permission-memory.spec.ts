@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
-  type ConversationId, type ExecutionPolicyConfig, type Instant, MACHINE_SURFACES, MACHINE_SURFACE_HEADER,
+  type ConversationId, type ExecutionPolicyConfig, type Instant, MACHINE_SURFACES, MACHINE_SURFACE_HEADER, isPersonOnlyRoute,
 } from "@clarkcant/contracts";
 import { type ModelTurnReply, readExecutionPolicy } from "@clarkcant/core";
 import { allRows, appendMessage, createConversation, nextMessageSequence } from "@clarkcant/storage";
@@ -189,5 +189,9 @@ describe("remembering a permission", () => {
     expect(sent.status).toBe(200);
     const [grant] = await grants();
     expect(linesOf(id)).toContain(`"kind":"revoke-permission","grantId":"${grant!.grantId}"`);
+    // The two modes not in force are offered to a press, and the one in force is marked and not.
+    expect(linesOf(id).match(/"kind":"set-execution-mode"/gu)).toHaveLength(2);
+    expect(linesOf(id)).toContain('"current":true');
+    expect(isPersonOnlyRoute("PUT", "/preferences/execution.mode")).toBe(true);
   });
 });
