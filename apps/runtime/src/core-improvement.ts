@@ -68,6 +68,12 @@ const GH_READS: Readonly<Record<string, ReadonlySet<string>>> = {
 
 const programOf = (word: string): string => (word.split(/[\\/]/u).pop() ?? "").toLowerCase().replace(/\.(exe|cmd|bat)$/u, "");
 
+/**
+ * Words `cmd.exe` and the program it starts read the same way: bare, or wholly inside double quotes with nothing either
+ * of them treats specially. A `\"` or a doubled quote would end an argument in one place here and another in `gh`.
+ */
+const WINDOWS_PLAIN = /^(?:(?:[A-Za-z0-9_./:=#,@-]+|(?:--[a-z-]+=)?"[^"\\%^!&|<>\r\n]*")(?: +|$))+$/u;
+
 /** The description file `gh` would read from `cwd`: an ordinary file only, so a link cannot publish another one. */
 function readBodyFile(cwd: string): string | undefined {
   try {
@@ -134,8 +140,8 @@ export function coreImprovementCommandRefusal(
       const rest = words.slice(2).filter((word) => word !== "-u" && word !== "--set-upstream");
       const exact = pushes
         ? rest.length === 2 && rest[0] === "origin" && rest[1] === `HEAD:refs/heads/${input.branch}`
-        // cmd.exe splits inside single quotes, so there the words read here are not the ones `gh` would be given.
-        : !((input.platform ?? process.platform) === "win32" && command.includes("'")) &&
+        // On Windows only a plain line is certain to give `gh` the words read here.
+        : ((input.platform ?? process.platform) !== "win32" || WINDOWS_PLAIN.test(command.trim())) &&
           draftWithEvidence(words.slice(3), input.hypothesisId, input.cwd);
       if (!alone || !exact) return refused;
       continue;

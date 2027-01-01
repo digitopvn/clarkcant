@@ -95,6 +95,11 @@ describe("what core-improvement work may do outside this node", () => {
       expect(ask(create.replace("pr-body.md", "other.md"), "linux")).toBe(false);
       expect(ask(`${create} --body x`, "linux")).toBe(false);
       expect(ask(create.replace('"fix it"', "'x --draft=false'"), "win32")).toBe(false);
+      // Quoting that cmd.exe and gh split differently could smuggle in another description file.
+      for (const title of ['"a\\" --body-file pr-body.md --base "x --body-file other.md"', '"a""b"', "%VAR%", '"a ^ b"']) {
+        expect(ask(create.replace('"fix it"', title), "win32"), title).toBe(false);
+      }
+      expect(ask(`${create} --base=dev`, "win32")).toBe(true);
     } finally {
       rmSync(cwd, { recursive: true, force: true });
     }

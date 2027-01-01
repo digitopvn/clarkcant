@@ -399,6 +399,10 @@ export function createWorkerCommandBroker(input: {
       env = built.env;
     }
 
+    // Asked again about the line and folder that will run: what the first answer read may have changed while waiting.
+    const stillHeld = input.restrict?.(guarded.command, request.secretRef, guarded.cwd);
+    if (stillHeld !== undefined) return refuse(stillHeld);
+
     const operationDigest = commandDigest(guarded.command, guarded.cwd);
     const category = input.ledger === undefined ? undefined : ledgerCategory(guarded.command, guarded.effectCategory);
     const ledger = category === undefined ? undefined : input.ledger;
