@@ -369,6 +369,35 @@ describe("work nobody asked for in the conversation names what it may touch", ()
     expect(settled[1]).toContain("not a root this node owns");
   });
 
+  it("does not let a link carry a peer's work out of the node's folders or into its data folder", async () => {
+    const { runtime, conductor } = testNode();
+    const owned = tempDir("cc-scoped-owned-");
+    mkdirSync(join(owned, "kept"));
+    symlinkSync(tempDir("cc-scoped-foreign-"), join(owned, "escape"), "junction");
+    symlinkSync(runtime.dataDir, join(owned, "data"), "junction");
+    const settled: string[] = [];
+    const given: (readonly string[])[] = [];
+    const dispatcher = dispatcherFor({
+      conductor, dataDir: runtime.dataDir, projectRoots: () => [owned], ownedRoots: () => [owned, runtime.dataDir],
+      onSettled: (input) => settled.push(input.message),
+      runWorker: async (options) => {
+        given.push(options.brief.projectRoots);
+        return verifiedResult();
+      },
+    });
+    for (const name of ["kept", "escape", "data"]) {
+      const task = dispatchedTask(conductor, runtime.identity.nodeId, {
+        origin: { kind: "delegated", principalId: "user_test", peerNodeId: "node_peer", delegationId: "del_1", allowedCategories: [] } as IntentOrigin,
+        resources: [{ kind: "folder", path: join(owned, name), access: "read" }],
+      });
+      const before = settled.length;
+      dispatcher.dispatch({ taskId: task.taskId, capabilityRef: "project.file.read@1", executionNodeId: runtime.identity.nodeId });
+      await waitUntil(() => settled.length > before, 5_000);
+    }
+    expect(given).toEqual([[join(realpathSync.native(owned), "kept")]]);
+    expect(settled.slice(1).every((message) => message.includes("not a root this node owns"))).toBe(true);
+  });
+
   it("makes a standing run's worktree where a repository link was checked to lead, only inside what the node owns", async () => {
     const { runtime, conductor } = testNode();
     const owned = tempDir("cc-scoped-owned-");

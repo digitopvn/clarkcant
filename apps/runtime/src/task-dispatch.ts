@@ -113,6 +113,7 @@ import { type ContextBundles, type ContextReader, reportContextBundle } from "./
 import { type AgentRequestDecision, type AgentRequests, createAgentRequests } from "./coding-agents/agent-requests.ts";
 import { dispatchCodingAgent, grantCategory } from "./coding-agents/dispatch.ts";
 import type { CodingAgentHost, RunningAgent } from "./coding-agents/run.ts";
+import { touchesClarkData } from "./clark-data-folder.ts";
 import { codingAgentOf, isCodingAgentTask } from "./coding-agents/task-scope.ts";
 import { capabilityHeldUntil, exclusiveCapability } from "./task-turns.ts";
 import { runWorkerProcess, type WorkerProcessResult } from "./worker-process.ts";
@@ -262,6 +263,8 @@ export interface TaskDispatcherDeps {
    * a test, which is the only way "refused" is distinguishable from "trivially true".
    */
   ownedRoots: () => readonly string[];
+  /** This node's data folder, which work a peer handed over is never let into. */
+  dataDir?: string;
   /**
    * The principal whose execution policy gates a dispatched task's effect.
    *
@@ -2048,11 +2051,19 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     // name the task records, which its worktree and diff go by, while git is run in the folder checked here.
     const origin = task.origin;
     const envelope = origin?.kind === "persistent" ? getPersistentIntent(deps.conductor.db, origin.intentId)?.envelope : undefined;
+    // Work a peer handed over is followed the same way: a link inside an allowed folder must not lead its worker out of
+    // the folders this node owns, or into its data folder.
+    const delegated = origin?.kind === "delegated";
     let widened: string | undefined;
-    if (envelope !== undefined && origin?.kind === "persistent") {
+    if (origin?.kind === "delegated" || (origin?.kind === "persistent" && envelope !== undefined)) {
       const reach = actionEnvelope(deps.conductor.nodeId, undefined, resources, origin.allowedCategories);
       const real = reach.resources ?? [];
-      widened = resources.find((_, index) => envelopeWidening({ ...reach, resources: real.slice(index, index + 1) }, envelope).length > 0)?.path;
+      const dataDir = deps.dataDir;
+      widened = resources.find((_, index) =>
+        delegated
+          ? dataDir !== undefined && touchesClarkData(real[index]!.path, dataDir)
+          : envelope !== undefined && envelopeWidening({ ...reach, resources: real.slice(index, index + 1) }, envelope).length > 0,
+      )?.path;
       const folders = real.filter((resource) => resource.kind === "folder");
       plan.read = folders.map((resource) => resource.path);
       plan.write = folders.filter((resource) => resource.access === "write").map((resource) => resource.path);
