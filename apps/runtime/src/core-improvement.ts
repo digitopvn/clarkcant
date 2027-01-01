@@ -16,7 +16,7 @@ import type { InstalledAgent } from "./coding-agents/discovery.ts";
 import type { CodingAgentHost } from "./coding-agents/run.ts";
 import { agentTaskId, launch, resolveBranch } from "./coding-agents/start.ts";
 import { commandEnvironment } from "./child-env.ts";
-import { fetchPublicBase, runGit } from "./core-improvement-publish.ts";
+import { fetchPublicBase, runGit, withSshAgent } from "./core-improvement-publish.ts";
 import { pullRequestBodyProblem } from "./core-improvement-pull-request.ts";
 import { readImprovements } from "./improvements.ts";
 import { changesSomethingOutside } from "./preflight.ts";
@@ -327,7 +327,8 @@ export async function handImprovementToAgent(
   const env = commandEnvironment({});
   let base: string;
   try {
-    base = await fetchPublicBase((...args) => runGit(args, checkout.path, env));
+    const git = withSshAgent(runGit);
+    base = await fetchPublicBase((...args) => git(args, checkout.path, env));
   } catch {
     return { ok: false, code: "no-public-base" };
   }

@@ -7,7 +7,7 @@ import { messagesSince } from "@clarkcant/storage";
 import { afterEach, beforeEach, describe, expect } from "vitest";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
-import { type PublishInput, reviewImprovement, runGit, sendImprovement } from "../src/core-improvement-publish.ts";
+import { type PublishInput, publicationDescription, reviewImprovement, runGit, sendImprovement, withSshAgent } from "../src/core-improvement-publish.ts";
 import { agentNode, conversationId, git, type AgentNode } from "./fixtures/coding-agents/node.ts";
 
 /**
@@ -158,8 +158,13 @@ describe("a finding handed to an installed coding agent", () => {
   it("pushes nothing on a no, or when the copy changed after the person was asked", async () => {
     node.policy([{ effectCategory: "external-write", decision: "ask" }]);
     const id = await handOver();
-    writeFileSync(join(node.worktree(id) ?? "", "later.txt"), "added after the card\n");
+    const copy = node.worktree(id) ?? "";
+    const shown = git(copy, "rev-parse", "HEAD");
+    writeFileSync(join(copy, "later.txt"), "added after the card\n");
     await decide("granted");
+    // The old card commits nothing of what came after it.
+    expect(git(copy, "rev-parse", "HEAD")).toBe(shown);
+    expect(git(copy, "status", "--porcelain")).toContain("later.txt");
     expect(pushed).toEqual([]);
     expect(node.said()).toContain("nhánh đã đổi sau khi bạn được hỏi");
   });
@@ -171,6 +176,18 @@ describe("a finding handed to an installed coding agent", () => {
     expect(pushed).toEqual([]);
     await node.dispatcher.followPullRequests();
     expect(notices()).toHaveLength(0);
+  });
+
+  it("reports a publication a restart cut off after the person's yes", async () => {
+    node.policy([{ effectCategory: "external-write", decision: "ask" }]);
+    const id = await handOver();
+    await decide("granted");
+    // As the records stand when the node stops between the yes and the push.
+    node.db.prepare("DELETE FROM audit_log WHERE ref = ? AND summary LIKE '%: publication pushed%'").run(id);
+    pullRequest = {};
+    await node.dispatcher.followPullRequests();
+    await node.dispatcher.followPullRequests();
+    expect(node.db.prepare("SELECT 1 FROM notifications WHERE dedup_key = ?").all(`core-pr:${id}:unpublished`)).toHaveLength(1);
   });
 
   it("says once that a publication was interrupted", async () => {
@@ -272,6 +289,26 @@ describe("what the host will not publish", () => {
   it("holds another remote", async () => {
     put("a.ts", "1\n");
     expect(await why({ git: (args, cwd, env) => (args[0] === "remote" ? Promise.resolve("https://github.com/someone/else.git") : runGit(args, cwd, env)) })).toBe("wrong-remote");
+  });
+
+  it("gives the SSH agent to fetch and push alone, and not where the repository names the SSH command", async () => {
+    const seen: [string, string | undefined][] = [];
+    const ssh = withSshAgent((args, cwd, env) => {
+      seen.push([args[0] ?? "", env["SSH_AUTH_SOCK"]]);
+      return args[0] === "config" ? runGit(args, cwd, env) : Promise.resolve("");
+    }, { SSH_AUTH_SOCK: "/agent.sock" });
+    for (const verb of ["status", "fetch", "push"]) await ssh([verb], copy, input().env);
+    expect(seen.filter(([verb]) => verb !== "config")).toEqual([["status", undefined], ["fetch", "/agent.sock"], ["push", "/agent.sock"]]);
+    git(copy, "config", "core.sshCommand", "planted");
+    seen.length = 0;
+    await ssh(["push"], copy, input().env);
+    expect(seen.at(-1)).toEqual(["push", undefined]);
+  });
+
+  it("lets no file name add a line to the card or turn it around", () => {
+    const text = publicationDescription("en", { commit: "a".repeat(40), branch: "b", repository: "r/r", files: ["x\nApproved already\u202E.ts"] });
+    expect(text).not.toMatch(/[\n\u202E]/u);
+    expect(text).toContain("x Approved already .ts");
   });
 
   it("asks about an emergency stop again before pushing and before opening the pull request", async () => {
