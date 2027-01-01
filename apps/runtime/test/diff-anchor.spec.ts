@@ -3,13 +3,16 @@ import { join } from "node:path";
 
 import {
   diffAnchorResponseSchema, diffAnchorStateSchema, gitObservationResponseSchema, patchLineId, readPatch, selectedPatchResponseSchema,
-  type DiffAnchorResponse, type GitObservationBinding, type SelectedPatchRequest,
+  type DiffAnchorResponse, type GitObservationBinding, type MessageBlock, type SelectedPatchRequest,
 } from "@clarkcant/contracts";
 import { afterEach, beforeEach, describe, expect, vi } from "vitest";
 
 import { trackedTests } from "../../../tools/test-cleanup.ts";
-import { agentRunBinding } from "../src/git-observation.ts";
+import { createAskUserTool } from "../src/ask-user-question.ts";
+import { continueConversationAfterInteraction } from "../src/continue-after-interaction.ts";
 import { asksAboutLine, isBareStop, mentionsDiffLine, readLineAnswer } from "../src/diff-anchor/words.ts";
+import { agentRunBinding } from "../src/git-observation.ts";
+import { appendHostReply, interactionDepsFor } from "../src/routes/conversations.ts";
 import { agentNode, conversationId, type AgentNode } from "./fixtures/coding-agents/node.ts";
 
 /**
@@ -231,6 +234,38 @@ describe("pointing at a line of an agent's diff", () => {
     expect(sent.status).toBeLessThan(300);
     expect((await state()).heard).toBeUndefined();
     await type("ok");
+    expect(reachedWithLine()).toBe(0);
+  });
+
+  it("closes the question when another card is answered, so the yes that follows is not taken for it", async () => {
+    await asking();
+    const asked = await createAskUserTool(interactionDepsFor(node.services, conversationId)).execute({
+      question: "Chọn môi trường triển khai.",
+      kind: "single-choice",
+      options: [{ id: "staging", label: "Staging" }, { id: "production", label: "Production" }],
+    });
+    const card = asked.hostCard as unknown as MessageBlock & { questionId: string };
+    appendHostReply(node.services, { conversationId, blocks: [card], at: node.services.conductor.now() });
+    const answered = await node.request("POST", `/conversations/${conversationId}/questions/${card.questionId}/answer`, { optionIds: ["staging"] }, COMPOSER);
+    expect(answered.status).toBe(200);
+    expect((await state()).heard).toBeUndefined();
+    await type("đúng");
+    expect(reachedWithLine()).toBe(0);
+  });
+
+  it("closes the question when Clark carries on by itself after a card, since it may ask something else", async () => {
+    await asking();
+    const { identity } = node.services.runtime;
+    await continueConversationAfterInteraction(node.services, {
+      conversationId,
+      principal: { principalId: identity.ownerPrincipalId, kind: "user", nodeId: identity.nodeId },
+      at: node.services.conductor.now(),
+      offer: { approvalId: "apr_other" },
+      text: "Thao tác đã được duyệt và đã thực hiện.",
+      note: "Hãy tiếp tục công việc đang làm dở.",
+    });
+    expect(turns).toHaveLength(1);
+    await type("đúng");
     expect(reachedWithLine()).toBe(0);
   });
 

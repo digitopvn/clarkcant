@@ -897,6 +897,8 @@ export async function answerQuestionForNode(
     onAppIntent?: (decision: AppIntentDecision) => void;
   },
 ): Promise<{ ok: true; note: string; lookup?: ConductorOutcome } | { ok: false; code: string; message: string }> {
+  // An answer to a card is the next thing said, so a later yes is not the answer about a line of a diff.
+  closeLineQuestion(services, input.conversationId);
   const deps = interactionDepsFor(services, input.conversationId);
   if (input.questionId.startsWith(WORK_QUESTION)) return answerWorkQuestion(services, deps, input);
   if (input.questionId.startsWith(AGENT_SYMBOL_QUESTION)) return answerAgentSymbol(services, deps, input);

@@ -59,9 +59,10 @@ export function checkPointedLine(services: PointerHost, conversationId: string, 
 }
 
 /**
- * A message that cannot answer the line question (a slash command, or one carrying files) still closes it.
+ * Whatever cannot answer the line question still closes it: a slash command, a message with files, an answer to another
+ * card, or a turn the host starts from one. What Clark says after that may ask something else, and its yes is not this one.
  */
-export function closeLineQuestion(services: PointerHost, conversationId: string): void {
+export function closeLineQuestion(services: Pick<PointerHost, "runtime">, conversationId: string): void {
   const held = heldPointer(services, conversationId);
   if (held?.pending === undefined) return;
   delete held.pending;
