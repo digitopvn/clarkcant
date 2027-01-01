@@ -141,7 +141,7 @@ function relationships(bytes: Buffer, allowed: readonly Relationship[]): boolean
     if (parent !== "Relationships" || name !== "Relationship" || attributes.size !== 3) return false;
     const type = attributes.get("Type");
     const target = attributes.get("Target") ?? "";
-    return /^[A-Za-z]\w*$/u.test(attributes.get("Id") ?? "") && allowed.some((entry) => entry.type === type && entry.target.test(target));
+    return /^[A-Za-z]\w*$/.test(attributes.get("Id") ?? "") && allowed.some((entry) => entry.type === type && entry.target.test(target));
   });
 }
 
@@ -172,7 +172,7 @@ function wordPart(bytes: Buffer, root: string): boolean {
   return part(bytes, root, ({ name, attributes }) => {
     if (!WORD_ELEMENTS.has(name) || !declares(attributes, WORD_NAMESPACES)) return false;
     // The one reference these parts make is to a chart's picture, by its relationship.
-    return [...attributes].every(([key, value]) => !key.startsWith("r:") || (key === "r:embed" && /^rIdImage\d+$/u.test(value)));
+    return [...attributes].every(([key, value]) => !key.startsWith("r:") || (key === "r:embed" && /^rIdImage\d+$/.test(value)));
   });
 }
 

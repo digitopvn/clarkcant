@@ -56,6 +56,11 @@ describe("an SVG a widget saves", () => {
     expect(takes(SVG, bytes(drawing(`<title>ệ</title><g${long("abc")}/>`)))).toBe(false);
   });
 
+  it("reads a long url in such a file", () => {
+    const value = `url(${" ".repeat(8_400_000)}#a)`;
+    expect(takes(SVG, bytes(drawing(`<title>ệ</title><rect fill="${value}"/>`)))).toBe(true);
+  });
+
   it("reads each reference once", () => {
     expect(takes(SVG, bytes(rect(`fill="url(&amp;quot;x)"`)))).toBe(false);
     expect(takes(SVG, bytes(rect(`id="&amp;lt;a&gt;"`)))).toBe(true);

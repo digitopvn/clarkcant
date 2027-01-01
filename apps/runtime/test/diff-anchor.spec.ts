@@ -242,7 +242,7 @@ describe("pointing at a line of an agent's diff", () => {
       await end();
       await type("đúng");
       expect(turns).toEqual([]);
-      expect(node.said()).toContain("đã đóng");
+      expect(node.said()).toContain("không còn chờ trả lời");
     }
   });
 

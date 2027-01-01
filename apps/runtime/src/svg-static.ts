@@ -57,7 +57,8 @@ function staticAttributes(attributes: ReadonlyMap<string, string>): boolean {
     if (value.includes("\\")) return false;
     if ((key === "href" || key.endsWith(":href")) && !value.startsWith("#")) return false;
     if (!callsOnlyListedFunctions(value)) return false;
-    if (/url\((?![ \t\r\n]*["']?#)/iu.test(value)) return false;
+    // No `u` flag on what reads a value the widget chose the length of (`strict-xml.ts`).
+    if (/url\((?![ \t\r\n]*["']?#)/i.test(value)) return false;
   }
   return true;
 }
