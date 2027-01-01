@@ -1003,11 +1003,13 @@ async function skillsAnswer(services: SlashServices, say: Say, card: CardOf): Pr
         : trial !== undefined
           ? { text: say("dùng thử", "on trial"), tone: "active" }
           : { text: skill.activeReason === "rolled-back" ? say("đã quay lại", "went back") : say("đang dùng", "in use"), tone: "success" },
-      // A consent too long to show in full is given from the command line, where all of it is printed.
+      // A consent too long to show in full is given from the command line, where all of it is printed. A card row takes
+      // four buttons: when all four are about the version in use, writing a new one is typed (`/skills edit <name>`),
+      // rather than hiding "It went wrong", whose press is what tells the node the skill failed.
       actions: [
-        ...(`${reach}`.length > 400 ? actions.filter((entry) => entry.actionId !== "try" && entry.actionId !== "promote") : actions).slice(0, 3),
+        ...(`${reach}`.length > 400 ? actions.filter((entry) => entry.actionId !== "try" && entry.actionId !== "promote") : actions).slice(0, 4),
         ...(skill.setAside ? [] : [{ actionId: "edit", label: say("Viết bản mới", "New version"), action: { kind: "skill-edit" as const, skillName: skill.skillName } }]),
-      ],
+      ].slice(0, 4),
     });
   }
   const empty = say(

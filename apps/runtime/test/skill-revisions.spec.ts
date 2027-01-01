@@ -115,6 +115,27 @@ describe("skill revisions on a node", () => {
     expect(card).toContain("review-pr");
   });
 
+  it("keeps It went wrong on the card when every other press is there too", async () => {
+    services.skillModel = {
+      available: () => true,
+      read: async (input) => `${input.prompt.includes("migration compatibility") ? "a migration note" : "looks fine"}${input.prompt.includes("name the rollback") ? " and a rollback" : ""}`,
+    };
+    await act({ action: "track" });
+    const first = await act({ action: "propose", content: BETTER });
+    await act({ action: "evaluate", revisionId: first.revisionId, suite });
+    await act({ action: "try", revisionId: first.revisionId });
+    await use(5);
+    await act({ action: "promote", revisionId: first.revisionId });
+    const next = await act({ action: "propose", content: `${BETTER}\nAlso name the rollback.\n` });
+    await act({ action: "evaluate", revisionId: next.revisionId, suite: { ...suite, cases: suite.cases.map((entry) => ({ ...entry, checks: [{ kind: "includes", text: "migration" }, { kind: "includes", text: "rollback" }] })) } });
+    await act({ action: "try", revisionId: next.revisionId });
+    await use(5, 20);
+
+    await call("POST", "/conversations/conv_skills/messages", { text: "/skills" });
+    const card = JSON.stringify((await call("GET", "/conversations/conv_skills/timeline")).body);
+    for (const pressed of ["promote", "stop-trial", "rollback", "report-failure"]) expect(card).toContain(`"action":"${pressed}"`);
+  });
+
   /** A live session of the node's adapter, with what reaches the model captured instead of sent. */
   async function session(): Promise<{ sessionId: string; listed: string }> {
     const { sessionId } = await adapter.createWorkerSession({ goal: "review", projectRoots: [], allowedCapabilityRefs: [] });
