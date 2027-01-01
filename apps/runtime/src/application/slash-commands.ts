@@ -28,7 +28,7 @@ import { appendAuditEvent, appendMessage, getConversation, getTask, listConversa
 
 import { type PageNow, preferredAppIntentLocale } from "../app-intents.ts";
 import { conversationLabel } from "../composer-suggestions.ts";
-import { handImprovementToAgent, startCoreImprovement, type CoreImprovementRefusal } from "../core-improvement.ts";
+import { type FeedbackHandoff, handFeedbackToAgent, handImprovementToAgent, startCoreImprovement, type CoreImprovementRefusal } from "../core-improvement.ts";
 import { readImprovements, dismissImprovement, IMPROVEMENT_WINDOW_DAYS, restoreImprovements } from "../improvements.ts";
 import { startBackgroundWork, typedAppIntent } from "../routes/conversations.ts";
 import { type NodeServices } from "../services.ts";
@@ -270,6 +270,7 @@ export async function answerSlashCommand(
         ? improvementsAnswer(say, card)
         : (skillFindingAnswer(services, input, say, card, locale) ??
           (await agentHandoffAnswer(services, principal, input, say, locale)) ??
+          (await feedbackHandoffAnswer(services, principal, input, say)) ??
           changeImprovements(services, principal, input, say, locale));
     case "skills": {
       const edit = /^edit\s+(\S+)(?:\s+(\S+))?$/iu.exec(input.typed.argument);
@@ -927,6 +928,64 @@ async function agentHandoffAnswer(
     `Handed to ${agent.adapter.displayName}: ${result.finding}\nIt works on its own copy of ${result.path}, on branch ${result.branch}, starting from origin's default branch, so commits not pushed there are not part of it. When it finishes, this node pushes that branch and opens a draft pull request; if your execution mode asks first, you get an approval card then, and if your policy forbids it, nothing is pushed. Nothing is merged or released.`,
   );
   return { text: result.notice === undefined ? handed : `${handed}\n\n${result.notice}` };
+}
+
+/**
+ * `/improvements fix <task> [with <agent>]`: the owner sends what reviewers and checks said about that task's pull
+ * request back to a coding agent. Only their own message does it; nothing written on GitHub can start it.
+ */
+async function feedbackHandoffAnswer(
+  services: SlashServices,
+  principal: Principal,
+  input: { conversationId: string; typed: TypedSlashCommand; at: () => Instant; origin?: TurnOrigin },
+  say: Say,
+): Promise<SlashCommandAnswer | undefined> {
+  const asked = /^fix\s+(\S+)(?:\s+with\s+(\S.*))?$/iu.exec(input.typed.argument);
+  if (asked === null) return undefined;
+  const [, taskId = "", named] = asked;
+  if (input.origin !== "person" || principal.principalId !== services.runtime.identity.ownerPrincipalId) {
+    return { text: say("Chỉ chủ máy mới gửi được việc này, bằng tin nhắn của chính họ. Chưa bắt đầu gì.", "Only the owner can send this, with their own message. Nothing was started.") };
+  }
+  const host = services.codingAgents;
+  if (host === undefined) return { text: say("Máy này không chạy công cụ viết mã.", "This node runs no coding agents.") };
+  const own = recordOwnerCommand(services, input);
+  // The pull request is read with the person's own `gh` sign-in or the token they gave it, as for publishing.
+  const access = services.taskDispatch?.githubAccess?.();
+  if (access === undefined) return { text: say("Máy này hiện không nhận được việc viết mã.", "This node cannot take code work right now.") };
+  const result = await handFeedbackToAgent(services, {
+    host, taskId, agent: named, conversationId: input.conversationId, messageId: own, at: input.at(), ...access,
+  });
+  if (!result.ok) {
+    return { text: result.code === "agent-refused" ? result.why : feedbackRefusalText(result.code, taskId, say) };
+  }
+  appendAuditEvent(services.runtime.db, {
+    auditId: services.conductor.newId("audit"), principalId: principal.principalId, nodeId: services.runtime.identity.nodeId,
+    kind: "interaction", summary: `sent a pull request's review back to ${result.agent}`, outcome: "done", ref: result.taskId, at: input.at(),
+  });
+  const skipped = result.leftOut === 0 ? "" : say(
+    ` ${String(result.leftOut)} mục của người không có quyền ghi vào kho đã được bỏ ra.`,
+    ` ${String(result.leftOut)} entr${result.leftOut === 1 ? "y" : "ies"} by people who cannot write to the repository were left out.`,
+  );
+  const sent = say(
+    `Đã gửi cho ${result.agent}: ${String(result.entries)} nhận xét và ${String(result.failedChecks)} kiểm tra lỗi của ${result.url}.${skipped}\nNó làm ở mức hạn chế trên bản sao riêng, chỉ sửa tệp. Khi xong, bạn nhận thẻ duyệt đúng commit; chỉ khi bạn đồng ý mới đẩy lên nhánh ${result.branch}. Không có gì được merge hay phát hành.`,
+    `Sent to ${result.agent}: ${String(result.entries)} review entr${result.entries === 1 ? "y" : "ies"} and ${String(result.failedChecks)} failed check(s) of ${result.url}.${skipped}\nIt works at the restricted setting on its own copy and only changes files. When it is done you get an approval card for the exact commit; only your yes pushes it to ${result.branch}. Nothing is merged or released.`,
+  );
+  return { text: result.notice === undefined ? sent : `${sent}\n\n${result.notice}` };
+}
+
+function feedbackRefusalText(code: Exclude<Extract<FeedbackHandoff, { ok: false }>["code"], "agent-refused">, taskId: string, say: Say): string {
+  const why: Record<typeof code, string> = {
+    "unknown-task": say(`Không thấy việc cải tiến đã xong nào tên ${taskId}. Chưa bắt đầu gì.`, `There is no finished improvement task called ${taskId}. Nothing was started.`),
+    "no-agent": say("Nói công cụ viết mã nào: /improvements fix <task> with <tên>. Chưa bắt đầu gì.", "Say which coding agent: /improvements fix <task> with <name>. Nothing was started."),
+    "no-checkout": say(`Cần đúng một bản clone của ${FEEDBACK_REPOSITORY} trong thư mục được phép. Chưa bắt đầu gì.`, `Exactly one clone of ${FEEDBACK_REPOSITORY} is needed in the approved folders. Nothing was started.`),
+    "no-pull-request": say("Chưa thấy pull request nào của việc này. Chưa bắt đầu gì.", "This work has no pull request. Nothing was started."),
+    closed: say("Pull request không còn mở. Chưa bắt đầu gì.", "The pull request is no longer open. Nothing was started."),
+    unchecked: say("Không hỏi được GitHub, nên chưa bắt đầu gì.", "GitHub could not be asked, so nothing was started."),
+    "nothing-said": say("Không có nhận xét nào của người có quyền ghi và không có kiểm tra lỗi. Chưa bắt đầu gì.", "There is no review by anyone who can write to the repository and no failed check. Nothing was started."),
+    "no-branch": say("Không tải được nhánh từ origin, nên chưa bắt đầu gì.", "The branch could not be fetched from origin, so nothing was started."),
+    "already-working": say("Đang có một lần sửa cho pull request này. Chưa bắt đầu thêm.", "A fix for this pull request is already running. No second one was started."),
+  };
+  return why[code];
 }
 
 /** The owner's typed command, kept as a message of theirs. */

@@ -479,6 +479,11 @@ export const intentOriginSchema = z.discriminatedUnion("kind", [
     coreImprovement: z.strictObject({
       hypothesisId: z.string().min(1).max(400),
       repository: z.string().min(3).max(140),
+      /**
+       * The task whose pull request this run was sent the review of, by the owner's own command. Its work is added to
+       * that task's branch rather than to a new one.
+       */
+      followUpOf: taskIdSchema.optional(),
     }).optional(),
   }),
   /** An automation the person set up earlier matched something that happened. */
