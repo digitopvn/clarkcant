@@ -174,6 +174,7 @@ describe("the envelope a standing task is held to", () => {
     expect(intent.envelope).toEqual({
       version: 1,
       resources: [{ kind: "folder", path: realpathSync.native(join(root, "given")), access: "read" }],
+      capabilities: ["project.file.read@1"],
       allowedEffects: ["read"],
       executor: { nodeIds: [NODE] },
     });
@@ -235,6 +236,18 @@ describe("the envelope a standing task is held to", () => {
     putPersistentIntent(db, { ...intent, envelope: { ...intent.envelope!, resources: [] } });
     expect(prepareIntentRun(deps(), run)).toMatchObject({ kind: "refused" });
     expect(getTask(db, run.taskId)?.state).toBe("cancelled");
+  });
+
+  it("refuses a run that needs a capability the envelope does not give, and reads an older envelope from its folders", () => {
+    mkdirSync(join(root, "given"));
+    const intent = create(schedule, task(join(root, "given"), "write"));
+    expect(intent.envelope?.capabilities).toEqual(["project.code.change@1", "project.file.read@1", "project.command.run@1"]);
+    const { capabilities: _named, ...older } = intent.envelope!;
+    putPersistentIntent(db, { ...intent, envelope: older });
+    const run = due();
+    expect(prepareIntentRun(deps(), run).kind).toBe("parked");
+    putPersistentIntent(db, { ...intent, envelope: { ...older, capabilities: ["project.file.read@1" as never] } });
+    expect(prepareIntentRun(deps(), run)).toMatchObject({ kind: "refused" });
   });
 
   it("lets an edit narrow but not widen", () => {

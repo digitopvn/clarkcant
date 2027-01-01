@@ -49,6 +49,7 @@ import {
   requestApproval,
   actionEnvelope,
   resolvedFolder,
+  standingEnvelope,
   runDispatchedTask,
   type CancelTaskResult,
   type ConductorDeps,
@@ -59,6 +60,7 @@ import {
 import {
   CONTROLLED_CODE_TASK,
   READ_FILE_QUESTION,
+  RUN_PROJECT_COMMAND,
   captureManagedDiff,
   checkManagedDiff,
   ensureManagedWorktree,
@@ -1226,6 +1228,18 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       return;
     }
 
+    // A standing run is briefed with no more than its envelope gives. A routine with no folder was held to it above.
+    const standing = task.origin?.kind === "persistent" && task.origin.capabilityRefs === undefined
+      ? getPersistentIntent(deps.conductor.db, task.origin.intentId)?.envelope
+      : undefined;
+    const givenRefs = standing === undefined ? undefined : new Set<string>(standingEnvelope(standing).capabilities ?? []);
+    const offered = (refs: readonly string[]): string[] => refs.filter((ref) => givenRefs?.has(ref) ?? true);
+    if (givenRefs !== undefined && !givenRefs.has(job.capabilityRef)) {
+      freeLease();
+      await refuse(job, { code: "capability-not-given", ref: job.capabilityRef });
+      return;
+    }
+
     const pin = edit && plan.repositories[0] ? {
       root: plan.repositories[0], pinnedBranch: edit.pinnedBranch, expectedHead: edit.head, signal: stopped,
     } : undefined;
@@ -1635,7 +1649,8 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     const isolation: { stoppedAt?: UnisolatedCommand } = {};
     const waitsForPermission = (): boolean => isolation.stoppedAt !== undefined && !stopping.has(job.taskId) && !wallClockExceeded;
     const improvement = task.origin?.kind === "interactive" ? task.origin.coreImprovement : undefined;
-    const commandDeps = scheduled || edit || browsing || hostDraft || website || write.length === 0 ? undefined : deps.commandDeps?.();
+    const commandDeps = scheduled || edit || browsing || hostDraft || website || write.length === 0 ||
+      offered([RUN_PROJECT_COMMAND.ref]).length === 0 ? undefined : deps.commandDeps?.();
     const broker =
       commandDeps === undefined
         ? undefined
@@ -1848,8 +1863,8 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
           ...(plan.scoped ? { writableRoots: browsing ? [] : write } : {}),
           ...(edit ? { writableFile: edit.path } : {}),
           // Neither an explicit file edit nor a timer grants a command channel.
-          allowedCapabilityRefs: routineRefs ?? (scheduled || edit
-            ? [CONTROLLED_CODE_TASK.ref, READ_FILE_QUESTION.ref] : [...workerCapabilitiesFor(job.capabilityRef)]),
+          allowedCapabilityRefs: routineRefs ?? offered(scheduled || edit
+            ? [CONTROLLED_CODE_TASK.ref, READ_FILE_QUESTION.ref] : workerCapabilitiesFor(job.capabilityRef)),
           ...(routineBriefs?.ok === true ? { hostCapabilities: routineBriefs.capabilities } : {}),
           ...(launch === undefined ? {} : { model: launch.model, allowedDataClasses: [...allowedFor(launch)] }),
           ...(maxTokens === undefined ? {} : { maxTokens }),
@@ -2256,7 +2271,10 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         delegated
           ? (dataDir !== undefined && touchesClarkData(real[index]!.path, dataDir)) ||
             (followedWithin(resource.path, real[index]!.path, recorded) && !stillAllowed(real[index]!, allowance))
-          : envelope !== undefined && envelopeWidening({ ...reach, resources: real.slice(index, index + 1) }, envelope).length > 0,
+          // Only the folder is compared here; the capabilities are held to the envelope where the worker is briefed.
+          : envelope !== undefined && envelopeWidening(
+              { version: reach.version, allowedEffects: reach.allowedEffects, resources: real.slice(index, index + 1) }, envelope,
+            ).length > 0,
       )?.path;
       const folders = real.filter((resource) => resource.kind === "folder");
       plan.read = folders.map((resource) => resource.path);

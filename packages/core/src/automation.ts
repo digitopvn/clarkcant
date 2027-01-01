@@ -46,7 +46,7 @@ import {
   transaction,
 } from "@clarkcant/storage";
 
-import { UNRESOLVED, actionEnvelope, intentEnvelope } from "./automation-envelope.ts";
+import { UNRESOLVED, actionEnvelope, intentEnvelope, standingEnvelope } from "./automation-envelope.ts";
 import { jitterBoundMs, jitterOffsetMs, nextCalendarFire } from "./calendar-schedule.ts";
 import { listCapabilitySummaries } from "./capability-registry.ts";
 import { advanceResolving, applyTaskEvent, cancelTask, createTask, type TaskServiceDeps } from "./task-service.ts";
@@ -498,7 +498,7 @@ export function prepareIntentRun(
       task === undefined ? intent.envelope.budget : task.budget,
       task?.origin?.kind === "persistent" ? task.origin.capabilityRefs : action.capabilities,
     );
-    const widening = envelopeWidening(reach, intent.envelope);
+    const widening = envelopeWidening(reach, standingEnvelope(intent.envelope));
     if (widening.length > 0) {
       if (task !== undefined) cancelTask(deps, task.taskId);
       return { kind: "refused", run, intent, widening };
@@ -823,10 +823,11 @@ export function updateAutomation(
   }
   if (change.do !== undefined && existing.envelope !== undefined) {
     // `communication` added for the host's own channel messages is not the action's to take up.
+    const recorded = standingEnvelope(existing.envelope);
     const bound =
-      existing.envelope.deliveryTargets === undefined
-        ? existing.envelope
-        : { ...existing.envelope, allowedEffects: existing.do.kind === "task" ? existing.do.allowedCategories : [] };
+      recorded.deliveryTargets === undefined
+        ? recorded
+        : { ...recorded, allowedEffects: existing.do.kind === "task" ? existing.do.allowedCategories : [] };
     const widening = envelopeWidening(intentEnvelope(deps.nodeId, change.do, existing.envelope.budget), bound);
     if (widening.length > 0) {
       return {

@@ -31,6 +31,8 @@ export type DispatchRefusal =
   | { code: "root-not-owned"; path: string }
   /** A folder of the run led somewhere else while it was going. */
   | { code: "folder-moved"; path: string }
+  /** A standing run was asked for something its envelope does not give. */
+  | { code: "capability-not-given"; ref: string }
   | { code: "data-class"; dataClass: DataClass; model: string; checked: "model" | "every-candidate"; unread: boolean }
   | { code: "no-model" }
   | { code: "model-not-chosen"; detail: string }
@@ -91,6 +93,8 @@ export function dispatchRefusalMessage(reason: DispatchRefusal): string {
       );
     case "folder-moved":
       return `stopped: ${reason.path} no longer leads where it did when the run was checked, so the run was ended; nothing it did was verified`;
+    case "capability-not-given":
+      return `refused: this automation was not given ${reason.ref}, so the worker was never started`;
     case "root-not-owned":
       return `refused: ${reason.path} is not a root this node owns, so the worker was never started`;
     case "data-class":

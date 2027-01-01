@@ -15,8 +15,8 @@ import {
   type TaskRecord,
   type TaskResource,
 } from "@clarkcant/contracts";
-import { advanceResolving, applyTaskEvent, createTask, registerCapability, type ConductorDeps } from "@clarkcant/core";
-import { CONTROLLED_CODE_TASK, managedBranchFor } from "@clarkcant/project-work";
+import { advanceResolving, applyTaskEvent, createTask, registerCapability, resourceCapabilities, type ConductorDeps } from "@clarkcant/core";
+import { CONTROLLED_CODE_TASK, managedBranchFor, workerCapabilitiesFor } from "@clarkcant/project-work";
 import { getTask, putPersistentIntent, putPeerAllowance } from "@clarkcant/storage";
 
 import type { CommandToolDeps } from "../src/node-tools.ts";
@@ -360,7 +360,7 @@ describe("work nobody asked for in the conversation names what it may touch", ()
         symlinkSync(join(real, "other"), join(real, name), "junction");
       }
       const before = settled.length;
-      dispatcher.dispatch({ taskId: task.taskId, capabilityRef: CONTROLLED_CODE_TASK.ref, executionNodeId: runtime.identity.nodeId });
+      dispatcher.dispatch({ taskId: task.taskId, capabilityRef: "project.file.read@1", executionNodeId: runtime.identity.nodeId });
       await waitUntil(() => settled.length > before, 5_000);
     };
     await run("kept");
@@ -419,6 +419,46 @@ describe("work nobody asked for in the conversation names what it may touch", ()
     expect(replies[0]?.kind).toBe("refused");
     expect(settled[1]?.outcome).toBe("failed");
     expect(settled[1]?.message).toContain("no longer leads where it did");
+  });
+
+  it("briefs a standing run with no more than its envelope gives", async () => {
+    // What an envelope records is what a worker is offered, for both kinds of folder work.
+    expect(resourceCapabilities([{ kind: "folder", path: "/a", access: "write" }])).toEqual([...workerCapabilitiesFor(CONTROLLED_CODE_TASK.ref)]);
+    expect(resourceCapabilities([{ kind: "folder", path: "/a", access: "read" }])).toEqual([...workerCapabilitiesFor("project.file.read@1")]);
+
+    const { runtime, conductor } = testNode();
+    const owned = realpathSync.native(tempDir("cc-scoped-given-"));
+    const give = (capabilities: string[]) => putPersistentIntent(conductor.db, {
+      intentId: "intent_1", principalId: "user_test", conversationId: "conv_1", state: "active", revision: 0,
+      when: { topic: "timer.fired" }, createdAt: conductor.now(), updatedAt: conductor.now(),
+      envelope: { version: 1, allowedEffects: ["read", "local-write"], capabilities, resources: [{ kind: "folder", path: owned, access: "write" }] },
+    } as unknown as PersistentIntent);
+    const settled: string[] = [];
+    const briefs: Parameters<typeof runWorkerProcess>[0][] = [];
+    const dispatcher = dispatcherFor({
+      conductor, projectRoots: () => [owned], ownedRoots: () => [owned], commandDeps: () => commandDeps(owned),
+      onSettled: (input) => settled.push(input.message),
+      runWorker: async (options) => {
+        briefs.push(options);
+        return verifiedResult();
+      },
+    });
+    const run = async () => {
+      const task = dispatchedTask(conductor, runtime.identity.nodeId, {
+        origin: AUTOMATION, resources: [{ kind: "folder", path: owned, access: "write" }],
+      });
+      const before = settled.length;
+      dispatcher.dispatch({ taskId: task.taskId, capabilityRef: CONTROLLED_CODE_TASK.ref, executionNodeId: runtime.identity.nodeId });
+      await waitUntil(() => settled.length > before, 5_000);
+    };
+    give(["project.code.change@1", "project.file.read@1"]);
+    await run();
+    expect(briefs[0]?.brief.allowedCapabilityRefs).toEqual(["project.code.change@1", "project.file.read@1"]);
+    expect(briefs[0]?.onCommand).toBeUndefined();
+    give(["project.file.read@1"]);
+    await run();
+    expect(briefs).toHaveLength(1);
+    expect(settled[1]).toContain("was not given project.code.change@1");
   });
 
   it("does not let a link carry a peer's work out of the node's folders or into its data folder", async () => {
