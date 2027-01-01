@@ -184,6 +184,38 @@ describe("the envelope a standing task is held to", () => {
     expect(edit(task(join(root, "given", "sub")))).toMatchObject({ ok: true });
   });
 
+  it("gives each run's task the time limit it was set up with, and keeps it through an edit", () => {
+    mkdirSync(join(root, "given"));
+    const action = task(join(root, "given"));
+    const made = createAutomation(deps(), { principalId: PRINCIPAL, conversationId: "conv_1", summary: "s", schedule, do: action, maxWallClockMs: 300_000 });
+    if (!made.ok) throw new Error(made.message);
+    expect(made.intent.envelope?.budget).toEqual({ maxWallClockMs: 300_000 });
+    expect(updateAutomation(deps(), { intentId: made.intent.intentId, principalId: PRINCIPAL, change: { do: action } })).toMatchObject({ ok: true });
+    const run = due();
+    expect(prepareIntentRun(deps(), run).kind).toBe("parked");
+    expect(getTask(db, run.taskId)?.budget).toEqual({ maxWallClockMs: 300_000, maxDelegationDepth: 0 });
+    // The retry is held to the same envelope, and the task it already made stays inside it.
+    expect(prepareIntentRun(deps(), run).kind).toBe("parked");
+  });
+
+  it("lets a time-limited task be edited into a reminder, which is past no limit", () => {
+    mkdirSync(join(root, "given"));
+    const made = createAutomation(deps(), {
+      principalId: PRINCIPAL, conversationId: "conv_1", summary: "s", schedule, do: task(join(root, "given")), maxWallClockMs: 300_000,
+    });
+    if (!made.ok) throw new Error(made.message);
+    expect(updateAutomation(deps(), {
+      intentId: made.intent.intentId, principalId: PRINCIPAL, change: { do: { kind: "remind", message: "look" } },
+    })).toMatchObject({ ok: true });
+    expect(prepareIntentRun(deps(), due()).kind).toBe("remind");
+  });
+
+  it("refuses a time limit on a reminder", () => {
+    expect(createAutomation(deps(), {
+      principalId: PRINCIPAL, conversationId: "conv_1", summary: "s", schedule, do: { kind: "remind", message: "x" }, maxWallClockMs: 1_000,
+    })).toMatchObject({ ok: false, code: "AUTOMATION_INVALID" });
+  });
+
   it("keeps an intent set up before envelopes running as it did", () => {
     mkdirSync(join(root, "given"));
     const { envelope: _envelope, ...old } = create(schedule, task(join(root, "given")));

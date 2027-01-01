@@ -478,6 +478,7 @@ export function prepareIntentRun(
       action.executor,
       task?.resources ?? action.resources,
       task?.origin?.kind === "persistent" ? task.origin.allowedCategories : action.allowedCategories,
+      task === undefined ? intent.envelope.budget : task.budget,
     );
     const widening = envelopeWidening(reach, intent.envelope);
     if (widening.length > 0) {
@@ -496,6 +497,16 @@ export function prepareIntentRun(
       origin: taskOrigin(intent, run, action, context.sourceRef),
       // Kept as the person named them; the dispatcher follows and checks them again when the work starts.
       resources: action.resources,
+      // The dispatcher stops a worker that reaches its task's budget. A peer's run carries its limit in the grant.
+      ...(intent.envelope?.budget === undefined || action.executor !== undefined
+        ? {}
+        : {
+            budget: {
+              ...(intent.envelope.budget.maxWallClockMs === undefined ? {} : { maxWallClockMs: intent.envelope.budget.maxWallClockMs }),
+              ...(intent.envelope.budget.maxTokens === undefined ? {} : { maxTokens: intent.envelope.budget.maxTokens }),
+              maxDelegationDepth: 0,
+            },
+          }),
     });
   }
 
@@ -618,6 +629,8 @@ export interface AutomationInput {
   do: IntentAction;
   schedule?: AutomationSchedule;
   allowSelfTriggered?: boolean;
+  /** The longest one run of a task this node runs may take. Set only here; an edit keeps it. */
+  maxWallClockMs?: number;
   /**
    * External channels told how each run ended. Set only here, never by an edit. The caller has already established that
    * the owner asked for it: naming a channel puts it, and the `communication` effect, in the envelope.
@@ -716,7 +729,11 @@ export function createAutomation(
     };
   }
   // Derived after validation, so only a well-formed action is ever looked up on disk.
-  const reach = intentEnvelope(deps.nodeId, parsed.data.do);
+  const limit = input.maxWallClockMs;
+  if (limit !== undefined && (parsed.data.do.kind !== "task" || parsed.data.do.executor !== undefined)) {
+    return { ok: false, code: "AUTOMATION_INVALID", message: "a time limit per run is kept here only for a task this node runs" };
+  }
+  const reach = intentEnvelope(deps.nodeId, parsed.data.do, limit === undefined ? undefined : { maxWallClockMs: limit });
   const channels = input.channelDelivery ?? [];
   const targets: DeliveryTarget[] = [
     ...(input.inboxDelivery === undefined ? [] : [{ kind: "inbox" as const, on: input.inboxDelivery }]),
@@ -786,7 +803,7 @@ export function updateAutomation(
       existing.envelope.deliveryTargets === undefined
         ? existing.envelope
         : { ...existing.envelope, allowedEffects: existing.do.kind === "task" ? existing.do.allowedCategories : [] };
-    const widening = envelopeWidening(intentEnvelope(deps.nodeId, change.do), bound);
+    const widening = envelopeWidening(intentEnvelope(deps.nodeId, change.do, existing.envelope.budget), bound);
     if (widening.length > 0) {
       return {
         ok: false,

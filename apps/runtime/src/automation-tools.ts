@@ -163,10 +163,12 @@ function describe(intent: PersistentIntent, runs: readonly { state: string; crea
   const channels = (intent.envelope?.deliveryTargets ?? []).flatMap((target) =>
     target.kind === "channel" ? [`${target.target} on ${target.on.join("/")} as “${target.label ?? ""}”`] : [],
   );
+  const limit = intent.do.kind === "task" ? intent.envelope?.budget?.maxWallClockMs : undefined;
+  const limited = limit === undefined ? "" : ` · each run stopped after ${String(limit / 60_000)} min`;
   const sends = channels.length === 0 ? "" : ` · sends a status line to ${channels.join(", ")}`;
   const narrowed = (intent.envelope?.deliveryTargets ?? []).find((target) => target.kind === "inbox");
   const inbox = narrowed === undefined ? "" : ` · inbox only for ${narrowed.on.join("/")}, failures and questions`;
-  return `- ${intent.intentId} · ${intent.state} · ${intent.summary}\n  when ${describeWhen(intent)} → ${describeDo(intent.do, Boolean(intent.namedProject))}${inbox}${sends} · ${lately}${reason}${next}`;
+  return `- ${intent.intentId} · ${intent.state} · ${intent.summary}\n  when ${describeWhen(intent)} → ${describeDo(intent.do, Boolean(intent.namedProject))}${limited}${inbox}${sends} · ${lately}${reason}${next}`;
 }
 
 function readMatch(raw: unknown): { ok: true; match: MatchCondition[] } | { ok: false; text: string } {
@@ -327,10 +329,10 @@ function readAction(
 /** A day: longer than any one run should take, and what a person means by "no limit" in minutes. */
 const MAX_MINUTES_PER_RUN = 24 * 60;
 
-/** A per-run time limit, which only a task another node runs carries: that node stops the run when it is up. */
-function readMaxMinutes(value: unknown, handedOver: boolean): { ok: true; ms?: number } | { ok: false; text: string } {
+/** A per-run time limit for a task: the node that runs it, this one or a paired one, stops the run when it is up. */
+function readMaxMinutes(value: unknown, isTask: boolean): { ok: true; ms?: number } | { ok: false; text: string } {
   if (value === undefined) return { ok: true };
-  if (!handedOver) return { ok: false, text: "maxMinutesPerRun is for a task another node runs (executor)" };
+  if (!isTask) return { ok: false, text: "maxMinutesPerRun is for a task, not a reminder" };
   if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > MAX_MINUTES_PER_RUN) {
     return { ok: false, text: `maxMinutesPerRun is a whole number of minutes from 1 to ${String(MAX_MINUTES_PER_RUN)}` };
   }
@@ -364,7 +366,7 @@ function describePlaces(resources: readonly TaskResource[]): string {
     .join(", ");
 }
 
-function hasSecret(db: Database, principalId: string, name: string): boolean {
+export function hasSecret(db: Database, principalId: string, name: string): boolean {
   const metadata = getSecretMetadata(db, principalId, name);
   return metadata !== undefined && secretBackendFor(db, principalId, metadata.backend)?.has(metadata.backendRef) === true;
 }
@@ -471,10 +473,15 @@ function packageSignalSetup(deps: AutomationToolDeps, topic: string): string {
     return `No installed package yields ${topic}, so nothing will arrive for it. ` +
       (topics.length === 0 ? "No installed package declares a signal source." : `Installed topics: ${topics.join(", ")}.`);
   }
-  const { header, prefix } = source.document.verify;
+  const { header, prefix, timestamp } = source.document.verify;
+  const signed =
+    timestamp === undefined
+      ? "the exact body"
+      : `"${timestamp.signedPrefix}<time>${timestamp.separator}" followed by the exact body, where <time> is the Unix time in ` +
+        `seconds also sent as ${timestamp.header}`;
   const lines = [
     `The sender reaches this automation with POST ${PACKAGE_SIGNAL_PATH_PREFIX}${source.packageId}/${source.facetId} on this ` +
-      `node's public address, signed with the shared secret as ${header}: ${prefix}<hex HMAC-SHA256 of the exact body>.`,
+      `node's public address, signed with the shared secret as ${header}: ${prefix}<hex HMAC-SHA256 of ${signed}>.`,
   ];
   if (!hasSecret(deps.db, deps.principalId, source.secretName)) {
     lines.push(
@@ -821,7 +828,7 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
             type: "integer",
             minimum: 1,
             maximum: MAX_MINUTES_PER_RUN,
-            description: "With executor: the longest one run may take on that node, when the user gives a limit.",
+            description: "For task: the longest one run may take, when the user gives a limit. The run is stopped when it is up.",
           },
           maxArtifactBytes: {
             type: "integer",
@@ -920,7 +927,7 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
         }
         const delivery = readDelivery(deps, params.deliverTo);
         if (!delivery.ok) return refused("INVALID_DELIVERY", delivery.text, "Correct what the message names and call again.");
-        const minutes = readMaxMinutes(params.maxMinutesPerRun, task?.executor !== undefined);
+        const minutes = readMaxMinutes(params.maxMinutesPerRun, task !== undefined);
         if (!minutes.ok) return refused("INVALID_LIMIT", minutes.text, "Correct what the message names and call again.");
         const fileBytes = readMaxArtifactBytes(params.maxArtifactBytes, task?.executor !== undefined);
         if (!fileBytes.ok) return refused("INVALID_LIMIT", fileBytes.text, "Correct what the message names and call again.");
@@ -935,6 +942,7 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
           ...(localProjectRequest && { localProjectRequest }),
           ...(namedProject && { namedProject }),
           ...(delivery.targets && { channelDelivery: delivery.targets }),
+          ...(minutes.ms !== undefined && task?.executor === undefined && { maxWallClockMs: minutes.ms }),
           ...(delivery.inbox && { inboxDelivery: delivery.inbox }),
           principalId: deps.principalId,
           conversationId: deps.conversationId,

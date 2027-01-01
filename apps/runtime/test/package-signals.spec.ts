@@ -290,4 +290,21 @@ describe("a package's signal source", () => {
     expect((await deliver(alert("a-4"))).status).toBe(404);
     expect(signals()).toHaveLength(1);
   });
+
+  it("lists its source for Settings, saying whether the secret is saved", async () => {
+    const listed = async (): Promise<unknown> =>
+      ((await authed("GET", "/packages")).body as { packages: { signalSources?: unknown }[] }).packages[0]?.signalSources;
+    const view = { id: "monitor", path: PATH, topics: [TOPIC] };
+    expect(await listed()).toEqual([{ ...view, ready: false }]);
+    const { secretName } = source();
+    const kept = await authed("POST", "/credentials", {
+      fields: [{ name: secretName, value: SECRET, kind: "webhook-secret", consumer: "command:gh" }],
+    });
+    expect(kept.status).toBe(201);
+    // Saved for something else: every delivery is turned away, so the source is not ready.
+    expect((await deliver(alert("a-9"))).status).toBe(503);
+    expect(await listed()).toEqual([{ ...view, ready: false }]);
+    await storeSecret();
+    expect(await listed()).toEqual([{ ...view, ready: true }]);
+  });
 });

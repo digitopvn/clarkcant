@@ -17,13 +17,14 @@ import {
 } from "@clarkcant/contracts";
 import { advanceResolving, applyTaskEvent, createTask, registerCapability, type ConductorDeps } from "@clarkcant/core";
 import { CONTROLLED_CODE_TASK, managedBranchFor } from "@clarkcant/project-work";
-import { getTask, putPersistentIntent } from "@clarkcant/storage";
+import { getTask, putPersistentIntent, putPeerAllowance } from "@clarkcant/storage";
 
 import type { CommandToolDeps } from "../src/node-tools.ts";
 import { bootRuntime, type Runtime } from "../src/node.ts";
 import { ownedResources } from "../src/preflight.ts";
 import { listRunningCommands } from "../src/run-command.ts";
 import { createTaskDispatcher, type TaskDispatcher, type TaskDispatcherDeps } from "../src/task-dispatch.ts";
+import { taskGrant } from "../src/delegation.ts";
 import { runWorkerProcess, type WorkerProcessResult } from "../src/worker-process.ts";
 import { RUNS_ANYWHERE } from "./scope-fixtures.ts";
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
@@ -367,6 +368,124 @@ describe("work nobody asked for in the conversation names what it may touch", ()
     await run("swapped");
     expect(given).toHaveLength(1);
     expect(settled[1]).toContain("not a root this node owns");
+  });
+
+  it("does not let a link carry a peer's work out of the node's folders or into its data folder", async () => {
+    const { runtime, conductor } = testNode();
+    const owned = tempDir("cc-scoped-owned-");
+    mkdirSync(join(owned, "kept"));
+    symlinkSync(tempDir("cc-scoped-foreign-"), join(owned, "escape"), "junction");
+    symlinkSync(runtime.dataDir, join(owned, "data"), "junction");
+    const settled: string[] = [];
+    const given: (readonly string[])[] = [];
+    const dispatcher = dispatcherFor({
+      conductor, dataDir: runtime.dataDir, projectRoots: () => [owned], ownedRoots: () => [owned, runtime.dataDir],
+      onSettled: (input) => settled.push(input.message),
+      runWorker: async (options) => {
+        given.push(options.brief.projectRoots);
+        return verifiedResult();
+      },
+    });
+    for (const name of ["kept", "escape", "data"]) {
+      const task = dispatchedTask(conductor, runtime.identity.nodeId, {
+        origin: { kind: "delegated", principalId: "user_test", peerNodeId: "node_peer", delegationId: "del_1", allowedCategories: [] } as IntentOrigin,
+        resources: [{ kind: "folder", path: join(owned, name), access: "read" }],
+      });
+      const before = settled.length;
+      dispatcher.dispatch({ taskId: task.taskId, capabilityRef: "project.file.read@1", executionNodeId: runtime.identity.nodeId });
+      await waitUntil(() => settled.length > before, 5_000);
+    }
+    expect(given).toEqual([[join(realpathSync.native(owned), "kept")]]);
+    expect(settled.slice(1).every((message) => message.includes("not a root this node owns"))).toBe(true);
+  });
+
+  it("holds a followed link to what the peer was allowed, not only to what the node owns", async () => {
+    const { runtime, conductor } = testNode();
+    const owned = realpathSync.native(tempDir("cc-scoped-owned-"));
+    for (const name of ["shared", "private"]) mkdirSync(join(owned, name));
+    // Allowed by name and since swapped for a link: one to a folder it was not given, one to a folder it was.
+    symlinkSync(join(owned, "private"), join(owned, "swapped"), "junction");
+    symlinkSync(join(owned, "shared"), join(owned, "alias"), "junction");
+    const allowance = taskGrant({
+      grantId: "alw_1", ownerPrincipalId: "user_test", senderNodeId: "node_peer", receiverNodeId: runtime.identity.nodeId,
+      resources: ["shared", "swapped", "alias"].map((name) => ({ kind: "folder", path: join(owned, name), access: "read" })),
+      allowedCategories: [], expiresAt: "2099-01-01T00:00:00.000Z" as Instant,
+    });
+    if (!allowance.ok) throw new Error(allowance.message);
+    putPeerAllowance(conductor.db, {
+      peerNodeId: "node_peer", ownerPrincipalId: "user_test", conversationId: "conv_1", grant: allowance.grant, at: AT,
+    });
+    const settled: string[] = [];
+    const given: (readonly string[])[] = [];
+    const dispatcher = dispatcherFor({
+      conductor, projectRoots: () => [owned], ownedRoots: () => [owned],
+      onSettled: (input) => settled.push(input.message),
+      runWorker: async (options) => {
+        given.push(options.brief.projectRoots);
+        return verifiedResult();
+      },
+    });
+    for (const name of ["swapped", "alias"]) {
+      const task = dispatchedTask(conductor, runtime.identity.nodeId, {
+        origin: { kind: "delegated", principalId: "user_test", peerNodeId: "node_peer", delegationId: "del_1", allowedCategories: [] } as IntentOrigin,
+        resources: [{ kind: "folder", path: join(owned, name), access: "read" }],
+      });
+      const before = settled.length;
+      dispatcher.dispatch({ taskId: task.taskId, capabilityRef: "project.file.read@1", executionNodeId: runtime.identity.nodeId });
+      await waitUntil(() => settled.length > before, 5_000);
+    }
+    expect(settled[0]).toContain("not a root this node owns");
+    expect(given).toEqual([[join(owned, "shared")]]);
+
+    // A folder allowed for reading and since swapped for a link is not a way to what lies below where it leads.
+    mkdirSync(join(owned, "private", "sub"));
+    const below = dispatchedTask(conductor, runtime.identity.nodeId, {
+      origin: { kind: "delegated", principalId: "user_test", peerNodeId: "node_peer", delegationId: "del_1", allowedCategories: [] } as IntentOrigin,
+      resources: [{ kind: "folder", path: join(owned, "swapped", "sub"), access: "read" }],
+    });
+    dispatcher.dispatch({ taskId: below.taskId, capabilityRef: "project.file.read@1", executionNodeId: runtime.identity.nodeId });
+    await waitUntil(() => settled.length > 2, 5_000);
+    expect(settled[2]).toContain("not a root this node owns");
+    expect(given).toHaveLength(1);
+  });
+
+  it("still refuses a link on the way to a folder once what the peer was allowed has run out", async () => {
+    const { runtime, conductor } = testNode();
+    const owned = realpathSync.native(tempDir("cc-scoped-owned-"));
+    mkdirSync(join(owned, "private", "leaf"), { recursive: true });
+    mkdirSync(join(owned, "shared"));
+    // Allowed to write `shared`, the peer left a link where `shared/mid` was.
+    symlinkSync(join(owned, "private"), join(owned, "shared", "mid"), "junction");
+    const allowance = taskGrant({
+      grantId: "alw_1", ownerPrincipalId: "user_test", senderNodeId: "node_peer", receiverNodeId: runtime.identity.nodeId,
+      resources: [
+        { kind: "folder", path: join(owned, "shared"), access: "write" },
+        { kind: "folder", path: join(owned, "shared", "mid", "leaf"), access: "read" },
+      ],
+      allowedCategories: [], expiresAt: "2000-01-01T00:00:00.000Z" as Instant,
+    });
+    if (!allowance.ok) throw new Error(allowance.message);
+    putPeerAllowance(conductor.db, {
+      peerNodeId: "node_peer", ownerPrincipalId: "user_test", conversationId: "conv_1", grant: allowance.grant, at: AT,
+    });
+    const settled: string[] = [];
+    const given: (readonly string[])[] = [];
+    const dispatcher = dispatcherFor({
+      conductor, projectRoots: () => [owned], ownedRoots: () => [owned],
+      onSettled: (input) => settled.push(input.message),
+      runWorker: async (options) => {
+        given.push(options.brief.projectRoots);
+        return verifiedResult();
+      },
+    });
+    const task = dispatchedTask(conductor, runtime.identity.nodeId, {
+      origin: { kind: "delegated", principalId: "user_test", peerNodeId: "node_peer", delegationId: "del_1", allowedCategories: [] } as IntentOrigin,
+      resources: [{ kind: "folder", path: join(owned, "shared", "mid", "leaf"), access: "read" }],
+    });
+    dispatcher.dispatch({ taskId: task.taskId, capabilityRef: "project.file.read@1", executionNodeId: runtime.identity.nodeId });
+    await waitUntil(() => settled.length > 0, 5_000);
+    expect(settled[0]).toContain("not a root this node owns");
+    expect(given).toEqual([]);
   });
 
   it("makes a standing run's worktree where a repository link was checked to lead, only inside what the node owns", async () => {

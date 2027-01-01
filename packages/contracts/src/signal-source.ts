@@ -28,14 +28,32 @@ const fieldMapSchema = (max: number) =>
     .record(z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,39}$/), fieldPathSchema)
     .refine((fields) => Object.keys(fields).length <= max, { message: `at most ${String(max)} fields` });
 
+/** How far the sender's clock and this node's may differ for a delivery that signs its time. */
+export const SIGNAL_SOURCE_TIMESTAMP_TOLERANCE_SECONDS = 300;
+
+const headerNameSchema = z.string().regex(/^[A-Za-z0-9-]{1,64}$/);
+
 export const signalSourceDocumentSchema = z.strictObject({
   schemaVersion: z.literal(SIGNAL_SOURCE_SCHEMA_VERSION),
   /** How a delivery proves it came from whoever holds the shared secret: HMAC over the exact bytes of the body. */
   verify: z.strictObject({
     scheme: z.literal("hmac-sha256"),
-    header: z.string().regex(/^[A-Za-z0-9-]{1,64}$/),
+    header: headerNameSchema,
     /** What stands before the hex digest in the header, such as `sha256=`. */
     prefix: z.string().max(16).default("sha256="),
+    /**
+     * For a sender that signs when it sent: the header carrying the Unix time in seconds, and what is signed around it,
+     * `<signedPrefix><time><separator><body>`. A delivery whose time is more than
+     * `SIGNAL_SOURCE_TIMESTAMP_TOLERANCE_SECONDS` from the node's clock is refused, so a captured one cannot be replayed
+     * later. Without it the signature is over the body alone.
+     */
+    timestamp: z
+      .strictObject({
+        header: headerNameSchema,
+        separator: z.string().min(1).max(4).default("."),
+        signedPrefix: z.string().max(16).default(""),
+      })
+      .optional(),
   }),
   event: z.strictObject({
     /** The sender's own id for the event. Read from the signed body, so a resend is recorded once. */

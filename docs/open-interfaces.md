@@ -1456,7 +1456,7 @@ curl -X POST localhost:8765/signals/webhook/deploys -H 'content-type: applicatio
 ```
 
 <a id="package-signal-sources"></a>
-An installed package can declare a signal source ([widgets and extensions](widgets-and-extensions.md#signal-sources)). Its deliveries go to `POST /signals/package/{packageId}/{source}`, without the node's token: the provider's own JSON, signed with HMAC-SHA256 in the header and prefix the package declares. The node records `package.<packageId>.<source>.<event>`, deduplicated on the event's own id from the signed body. It answers `202` when recorded, `200` for a resend or an event the source does not yield, `401` for a bad signature, `404` when no such source is installed or no secret is set, and `413` over 256 KiB. After 30 refusals (`401` or `404`) from one address in a minute it answers `429` before reading anything; senders behind one proxy share that address. A numeric event id too large to read exactly is refused `400`. A subject id or reference is kept only when it is one identifier, without spaces or line breaks.
+An installed package can declare a signal source ([widgets and extensions](widgets-and-extensions.md#signal-sources)). Its deliveries go to `POST /signals/package/{packageId}/{source}`, without the node's token: the provider's own JSON, signed with HMAC-SHA256 in the header and prefix the package declares (over the body, or over the send time and the body when the package declares `verify.timestamp`; a time more than five minutes off is `401`). The node records `package.<packageId>.<source>.<event>`, deduplicated on the event's own id from the signed body. It answers `202` when recorded, `200` for a resend or an event the source does not yield, `401` for a bad signature, `404` when no such source is installed or no secret is set, and `413` over 256 KiB. After 30 refusals (`401` or `404`) from one address in a minute it answers `429` before reading anything; senders behind one proxy share that address. A numeric event id too large to read exactly is refused `400`. A subject id or reference is kept only when it is one identifier, without spaces or line breaks.
 
 A paired node tells another what happened with `POST /peers/{nodeId}/signals` `{ id, topic, payload?, subject?,
 occurredAt? }` on its own gateway, with its own token. The signal is queued in the outbox and carried to the peer as a
@@ -1591,7 +1591,8 @@ receiver says so with `status` (`taskState` `waiting_approval`, then `running` o
 is told without being offered the decision. Pausing or removing the automation withdraws its own grant with
 `revoke` (`grantId`, `reason`), which only the grant's sender can send. A per-run time limit given when the automation
 is set up (`maxMinutesPerRun`) travels as the grant's `budget.maxWallClockMs`, and the receiver stops a run when it
-runs out; a grant's `maxRuns` and `maxTokens` are held the same way.
+runs out; a grant's `maxRuns` and `maxTokens` are held the same way. A task automation this node runs takes the same
+limit: it is kept in the intent's envelope, given to each run's task, and the worker is stopped when it runs out.
 
 A message can carry what the person picked after `/` or `@` in the composer as `references`: `{ "version": 1,
 "items": [...] }`, at most 8, each one of `skill { skillId, source, revision }`, `project { projectId }`,

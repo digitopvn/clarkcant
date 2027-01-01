@@ -16,6 +16,10 @@ import {
   widgetDocument,
   widgetDocumentPolicy,
 } from "@clarkcant/core";
+import { hasSecret } from "../automation-tools.ts";
+import { refusesConsumer } from "../secret-broker.ts";
+import { packageSignalSources } from "../package-signal-sources.ts";
+import { PACKAGE_SIGNAL_PATH_PREFIX } from "./package-signals.ts";
 import { type Database } from "@clarkcant/storage";
 
 import {
@@ -109,10 +113,27 @@ export async function handlePackageRoutes(deps: PackageRouteDeps): Promise<Gatew
         const connectionStatus = connection === undefined ? undefined : services.connections?.status(installed.packageId, connection);
         // Parts it installed that nothing loads, so the details do not read as if Clark had them.
         const notLoaded = unloadedFacetKinds(manifest.facets.map((facet) => facet.kind));
+        // The event sources it declares and this node hosts: where a sender delivers, and whether its secret is saved.
+        const signalSources = packageSignalSources({ db: runtime.db, nodeId: runtime.identity.nodeId, dataDir: runtime.dataDir })
+          .filter((source) => source.installedPackageId === installed.packageId)
+          .map((source) => ({
+            id: source.facetId,
+            path: `${PACKAGE_SIGNAL_PATH_PREFIX}${source.packageId}/${source.facetId}`,
+            topics: source.document.event.events.map((event) => `${source.topicPrefix}.${event}`),
+            // Saved, and the source may use it: a secret kept for other consumers would turn every delivery away.
+            ready:
+              hasSecret(runtime.db, runtime.identity.ownerPrincipalId, source.secretName) &&
+              !refusesConsumer(
+                { db: runtime.db, principalId: runtime.identity.ownerPrincipalId, nodeId: runtime.identity.nodeId },
+                source.secretName,
+                source.consumer,
+              ),
+          }));
         return {
           ...installed,
           listing,
           ...(notLoaded.length === 0 ? {} : { notLoaded }),
+          ...(signalSources.length === 0 ? {} : { signalSources }),
           resources: packageResourcesView(grant),
           ...(reach === undefined ? {} : { reach }),
           ...(connectionStatus === undefined ? {} : { connection: connectionStatus }),

@@ -225,6 +225,9 @@ export function attachNodeVoice(deps: NodeVoiceDeps): NodeVoice {
         console.error(`voice: usage ${role} ${JSON.stringify(counters)}`);
       },
     }),
+    ...(deps.env.CC_VOICE_LOG_USAGE === "1" && {
+      onVoiceContext: (delivery) => console.error(`voice: context ${JSON.stringify(delivery)}`),
+    }),
     ...recognitionWiring({ services: deps.services, env: deps.env, credential, fixture: voiceFixture }),
     /** What a finished sentence does (`answerSpokenSentence`). */
     answer: (input) => answerSpokenSentence(deps.services, input),

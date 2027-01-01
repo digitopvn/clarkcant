@@ -578,6 +578,10 @@ export const MESSAGES_SETTINGS_VI = {
   "settings.extensions.installed.sourceFolder": "Một thư mục trên máy này",
   "settings.extensions.installed.packageId": "Mã gói",
   "settings.extensions.installed.widgets": "Widget",
+  "settings.extensions.installed.signalSources": "Nguồn sự kiện",
+  "settings.extensions.signalSources.ready": "Đã lưu mã bí mật dùng chung: đang nhận sự kiện.",
+  "settings.extensions.signalSources.needsSecret":
+    "Chưa có mã bí mật dùng chung mà nguồn này được dùng nên chưa nhận gì. Hãy nhờ Clark làm việc gì đó khi một trong các sự kiện này xảy ra; Clark sẽ hỏi mã.",
   "settings.extensions.installed.openWidget": "Mở",
   "settings.extensions.installed.openWidgetFor": "Mở widget {name}",
   "settings.extensions.installed.digest": "Mã kiểm tra",
@@ -1242,6 +1246,10 @@ export const MESSAGES_SETTINGS_EN = {
   "settings.extensions.installed.sourceFolder": "A folder on this computer",
   "settings.extensions.installed.packageId": "Package id",
   "settings.extensions.installed.widgets": "Widgets",
+  "settings.extensions.installed.signalSources": "Event sources",
+  "settings.extensions.signalSources.ready": "Shared secret saved: events are being accepted.",
+  "settings.extensions.signalSources.needsSecret":
+    "No shared secret this source can use, so nothing is accepted. Ask Clark to do something when one of these events happens; Clark will ask for the secret.",
   "settings.extensions.installed.openWidget": "Open",
   "settings.extensions.installed.openWidgetFor": "Open the widget {name}",
   "settings.extensions.installed.digest": "Digest",

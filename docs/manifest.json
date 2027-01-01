@@ -40,13 +40,13 @@
     },
     {
       "path": "distributed-runtime.md",
-      "bytes": 51330,
-      "sha256": "beb399a970f34c9fe9d9711ef8d52620aaa3812886b1f20010e3639673082986"
+      "bytes": 51546,
+      "sha256": "463993e4f987a6ae5248be11236dc2b9d83b4481a859e2a78ae0a9f7217fe126"
     },
     {
       "path": "distributed-runtime.vi.md",
-      "bytes": 62036,
-      "sha256": "066e9e8961dd24d16ad33dd884ee5a14c4cad7ba98d147909a8e3c54efcf8b14"
+      "bytes": 62371,
+      "sha256": "dce9f9ed4d69cdc371746a045b0501c39a397eb70e2e5bd0ae8dd7ede3cce8e0"
     },
     {
       "path": "examples/README.md",
@@ -130,13 +130,13 @@
     },
     {
       "path": "system-architecture.md",
-      "bytes": 221043,
-      "sha256": "d1da7260b70a5c4a3ecebb03ab2593b8f5ad47dc0b6b49a38d2a136e1982ad53"
+      "bytes": 222051,
+      "sha256": "b41a4b6ebcb7700c01425892f77dd31cee8a7cdac9fc02ed752d018fb4c61ba4"
     },
     {
       "path": "system-architecture.vi.md",
-      "bytes": 271446,
-      "sha256": "66a9199a50d02c918657c625c752bd0e94970399e43052c440e55bc69890cb21"
+      "bytes": 272847,
+      "sha256": "7083a29e525d4c3a9f155db5cf1860bedb9c878b0469817b67c04fb75f25a4b4"
     },
     {
       "path": "widget-development.md",
@@ -150,13 +150,13 @@
     },
     {
       "path": "widgets-and-extensions.md",
-      "bytes": 106107,
-      "sha256": "c550d0b6eb2a5d310696454a4ffb61e23cbfe8605be90b4250c982043589ae86"
+      "bytes": 106857,
+      "sha256": "8c8abede1a9f3c1aa5922aede4973323ca20107ba18fa70975c2f4673444f4aa"
     },
     {
       "path": "widgets-and-extensions.vi.md",
-      "bytes": 122556,
-      "sha256": "6e8b6fac80145262adf1fb8469410bbd5b07279da585236b36c88831df4fec93"
+      "bytes": 123419,
+      "sha256": "5ba8b8266e70e49015707590c6887636bd69f71a16801e7d8a2b253680802fab"
     },
     {
       "path": "mini-app/jev-configuration.md",
@@ -177,6 +177,16 @@
       "path": "voice-live-provider.vi.md",
       "bytes": 37819,
       "sha256": "bde56a305dc9514347ed6cd47d52bbb3de4334ad2da1816218e0b9d4fb381071"
+    },
+    {
+      "path": "realtime-protocol.md",
+      "bytes": 5374,
+      "sha256": "366943a28e41748c8adff19baf1de38aba91e67d163c73e92d0a74732e6d6ff4"
+    },
+    {
+      "path": "realtime-protocol.vi.md",
+      "bytes": 6670,
+      "sha256": "44d6f62306c1cd3ebe720fc35acc41dbcf968e85849fe6cc1db114d700b22415"
     }
   ]
 }

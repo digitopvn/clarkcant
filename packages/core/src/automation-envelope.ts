@@ -41,6 +41,7 @@ export function actionEnvelope(
   executor: string | undefined,
   resources: readonly TaskResource[],
   allowedCategories: ExecutionEnvelope["allowedEffects"],
+  budget?: ExecutionEnvelope["budget"],
 ): ExecutionEnvelope {
   const here = executor === undefined;
   return {
@@ -48,11 +49,12 @@ export function actionEnvelope(
     resources: resources.map((resource) => (here ? { ...resource, path: resolvedFolder(resource.path) } : resource)),
     allowedEffects: [...allowedCategories],
     executor: { nodeIds: [(executor ?? nodeId) as NonNullable<NonNullable<ExecutionEnvelope["executor"]>["nodeIds"]>[number]] },
+    ...(budget === undefined ? {} : { budget }),
   };
 }
 
-export function intentEnvelope(nodeId: string, action: IntentAction): ExecutionEnvelope {
+export function intentEnvelope(nodeId: string, action: IntentAction, budget?: ExecutionEnvelope["budget"]): ExecutionEnvelope {
   return action.kind === "task"
-    ? actionEnvelope(nodeId, action.executor, action.resources, action.allowedCategories)
-    : actionEnvelope(nodeId, undefined, [], []);
+    ? actionEnvelope(nodeId, action.executor, action.resources, action.allowedCategories, budget)
+    : actionEnvelope(nodeId, undefined, [], [], budget); // A reminder runs nothing, so it is past no limit.
 }
