@@ -156,6 +156,7 @@ import {
   raisedByModelTurn,
 } from "../continue-after-interaction.ts";
 import { deliverChannelReply } from "../channels/channel-reply-delivery.ts";
+import { channelDeliveryDigest, parseChannelDeliveryPayload, refuseHeldDelivery, releaseHeldDelivery } from "../delivery-router.ts";
 import { referenceIdentity, resolveComposerReferences } from "../composer-references.ts";
 import {
   type InteractionDeps, answerQuestion, askQuestionAgain, AGENT_SYMBOL_QUESTION, cancelQuestion, FOLLOW_UP_QUESTION, PROJECT_LOOKUP_QUESTION, README_QUESTION, SYMBOL_QUESTION, WORK_QUESTION,
@@ -2923,8 +2924,9 @@ export async function decideApprovalForNode(
   const homepage = isOpenHomepagePayload(payload);
   const machineSearch = isMachineSearchPayload(payload);
   const channelTool = parseChannelToolPayload(payload);
+  const heldDelivery = parseChannelDeliveryPayload(payload);
   const command = !(capabilityCall || tilePolicyChange || instructionsChange || artifactWrite || widgetPerform || homepage ||
-    machineSearch || channelTool !== undefined);
+    machineSearch || channelTool !== undefined || heldDelivery !== undefined);
   const locale = preferredAppIntentLocale({ db: services.runtime.db, now: () => input.at }, services.runtime.identity.ownerPrincipalId);
   /*
    * Hand the outcome back to the agent (`continue-after-interaction.ts`). A command's output is what the model needs to
@@ -2961,7 +2963,10 @@ export async function decideApprovalForNode(
     // A record rather than a sentence, because the card reads its decision from the transcript: a refusal written
     // only as text left the card offering Approve and Deny again after it had been denied.
     const say = hostText(locale).tasks;
-    const refused = channelTool !== undefined
+    if (heldDelivery !== undefined) refuseHeldDelivery(services, { payload: heldDelivery, now: () => input.at });
+    const refused = heldDelivery !== undefined
+      ? hostText(locale).delivery.released("refused", heldDelivery.provider)
+      : channelTool !== undefined
       ? hostText(locale).channels.toolRefused
       : homepage
       ? hostText(locale).approvals.homepage.denied
@@ -3017,6 +3022,30 @@ export async function decideApprovalForNode(
         data: fitHead(`${decided.approval.operationDescription}\n${payload}`, 2_000),
       })),
     };
+  }
+
+  if (heldDelivery !== undefined) {
+    // Hashed again: the words sent are the ones the card showed.
+    const outcome = channelDeliveryDigest(payload) === decided.approval.operationDigest
+      ? await releaseHeldDelivery(services, { payload: heldDelivery, conversationId: input.conversationId, now: () => input.at })
+      : "no-longer-due";
+    appendHostReply(services, {
+      conversationId: input.conversationId,
+      blocks: [
+        {
+          type: "tool-activity",
+          toolCallId: `delivery-${input.approvalId}`,
+          name: "decide_approval",
+          label: hostText(locale).delivery.released(outcome, heldDelivery.provider),
+          status: outcome === "sent" ? "done" : "failed",
+          args: { approvalId: input.approvalId, decision: "granted" },
+          startedAt: input.at,
+          endedAt: input.at,
+        },
+      ],
+      at: input.at,
+    });
+    return { ok: true, outcome };
   }
 
   if (channelTool !== undefined) {
