@@ -592,7 +592,7 @@ in [`diff-anchor.ts`](../packages/contracts/src/diff-anchor.ts). The routes are 
   the line first and reaches the turn only after "yes"; "no" changes nothing. The "yes" is taken only while that
   read-back is still the last message of the conversation: anything written after it, by a person, a program, a channel,
   a widget or Clark itself, ends the wait, since it may ask something else. So do a command, a message with files,
-  answering a question card, `POST /conversations/{id}/stop` and the emergency stop (`POST /stop`). A word that stops
+  answering a question or approval card, `POST /conversations/{id}/stop` and the emergency stop (`POST /stop`). A word that stops
   something ("stop", "cancel", "thôi") is never an answer and stops what it would otherwise stop. After two minutes a
   late "yes" or "no" is answered by the host, which says the question has expired. When the wait ended without anything
   being written (the sheet's "No" or closing it, another line, a Stop), a "yes" right after the read-back is answered by

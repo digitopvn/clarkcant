@@ -599,7 +599,7 @@ yêu cầu có dấu `cli-api`, `mcp` hoặc `relay` nhận `403 PERSON_ONLY`.
   của model sau khi người dùng nói "đúng"; nói "không" thì không sửa gì. Tiếng "đúng" chỉ được nhận khi câu đọc lại ấy
   vẫn là tin nhắn mới nhất của cuộc trò chuyện: bất cứ gì được ghi vào sau đó, của người dùng, một chương trình, một kênh,
   một widget hay chính Clark, đều kết thúc lời chờ, vì nó có thể đang hỏi chuyện khác. Một lệnh, một tin nhắn kèm tệp,
-  việc trả lời một thẻ câu hỏi, `POST /conversations/{id}/stop` và dừng khẩn cấp (`POST /stop`) cũng vậy. Một từ để dừng
+  việc trả lời một thẻ câu hỏi hay thẻ duyệt, `POST /conversations/{id}/stop` và dừng khẩn cấp (`POST /stop`) cũng vậy. Một từ để dừng
   ("stop", "cancel", "thôi") không bao giờ là câu trả lời mà vẫn dừng đúng thứ nó vốn dừng. Sau hai phút, "đúng" hay
   "không" đến muộn được host trả lời rằng câu hỏi đã hết hạn. Khi lời chờ đã kết thúc mà không có gì được ghi vào (nút
   "Không" của tấm xem hay đóng tấm xem, chỉ dòng khác, một lệnh dừng), tiếng "đúng" ngay sau câu đọc lại cũng do host

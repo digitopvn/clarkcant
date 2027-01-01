@@ -327,6 +327,14 @@ describe("pointing at a line of an agent's diff", () => {
     expect(reachedWithLine()).toBe(0);
   });
 
+  it("ends the wait on an approval answer, also one that writes nothing", async () => {
+    await asking();
+    await node.request("POST", `/conversations/${conversationId}/approvals/apr_none/decide`, { decision: "denied", digest: "sha256:0" }, COMPOSER);
+    expect((await state()).heard).toBeUndefined();
+    await type("đúng");
+    expect(turns).toEqual([]);
+  });
+
   it("closes the question when another card is answered, so the yes that follows is not taken for it", async () => {
     await asking();
     const asked = await createAskUserTool(interactionDepsFor(node.services, conversationId)).execute({

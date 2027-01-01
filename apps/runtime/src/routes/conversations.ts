@@ -2849,6 +2849,9 @@ export async function decideApprovalForNode(
     now: () => input.at as never,
     newId: services.conductor.newId,
   };
+  // As with a question card, an answer is the next thing said, and it may write nothing.
+  closeLineQuestion(services, input.conversationId);
+
   // A task approval has no card - the worker that needed the capability never wrote one - and is decided through
   // its own route (`POST /tasks/:taskId/approvals/:approvalId/decide`), which re-checks the digest against the
   // task itself. `decideApproval`'s row lookup is not scoped by conversation or kind, so without this check a
