@@ -78,7 +78,7 @@ export const TOOL_FAMILIES: Readonly<Record<string, ToolFamily>> = {
     about: "running commands and terminals",
   },
   work: {
-    tools: ["list_work", "stop_work", "read_job", "start_browser_task", "use_coding_agent", "run_on_machine", "where_is_work", "capture_project_homepage", "find_runtime"],
+    tools: ["list_work", "stop_work", "read_job", "start_browser_task", "use_coding_agent", "read_agent_runs", "run_on_machine", "where_is_work", "capture_project_homepage", "find_runtime"],
     hints: [
       "task", "tasks", "job", "jobs", "tien do", "progress", "viec", "cong viec", "background", "chay nen", "stop", "dừng", "huy", "cancel", "browser",
       "trinh duyet", "website", "web", "site", "homepage", "home page", "trang", "runtime", "worker", "dang chay", "running",

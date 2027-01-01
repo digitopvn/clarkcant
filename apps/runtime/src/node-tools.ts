@@ -86,6 +86,7 @@ import {
 import type { ProjectFinderDeps } from "./project-finder.ts";
 import { createFindProjectTool } from "./project-finder.ts";
 import { createFindRuntimeTool } from "./runtime-candidates.ts";
+import { type AgentRunsToolDeps, createReadAgentRunsTool } from "./coding-agents/history-tool.ts";
 import { createFindCapabilitiesTool } from "./capability-graph-tool.ts";
 import { createRequestCapabilityTool, type RequestCapabilityDeps } from "./request-capability-tool.ts";
 import { createInvokeCapabilityTool, type InvokeCapabilityToolDeps } from "./invoke-capability-tool.ts";
@@ -333,6 +334,8 @@ export function createNodeTools(input: {
   readmeImages?: ReadmeImagesToolDeps;
   /** Handing work to a coding agent installed here. Absent means `use_coding_agent` is not registered. */
   codingAgents?: CodingAgentToolDeps;
+  /** Reading back what this node's coding agents reported. Absent means `read_agent_runs` is not registered. */
+  agentRuns?: AgentRunsToolDeps["services"];
   /** Running work on the person's paired machines. Absent means `run_on_machine` and `where_is_work` are not registered. */
   mesh?: MeshToolDeps;
   /**
@@ -464,6 +467,7 @@ export function createNodeTools(input: {
       createReadmeImagesTool(input.readmeImages), createWebsiteCaptureTool(input.readmeImages),
     ]),
     ...(input.codingAgents === undefined ? [] : [createCodingAgentTool(input.codingAgents)]),
+    ...(input.agentRuns === undefined ? [] : [createReadAgentRunsTool({ services: input.agentRuns, allowed: input.search.allowed })]),
     ...(input.mesh === undefined ? [] : createMeshTools(input.mesh)),
     ...(input.mapTiles === undefined ? [] : [createMapTilesTool(input.mapTiles)]),
     ...(input.homepage === undefined || input.command === undefined ? [] : [createOpenHomepageTool({
