@@ -1,6 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import { lstatSync, realpathSync, statSync } from "node:fs";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import type {
   AppIntentLocale,
@@ -70,7 +70,7 @@ import {
   type ManagedDiffStatus,
   type ManagedWorktree,
 } from "@clarkcant/project-work";
-import { appendAuditEvent, getPersistentIntent, getTask, livePeerAllowance, oneRow, parseJson, recordRun, transaction, type Database } from "@clarkcant/storage";
+import { appendAuditEvent, getPeerAllowance, getPersistentIntent, getTask, livePeerAllowance, oneRow, parseJson, recordRun, transaction, type Database } from "@clarkcant/storage";
 
 import { preferredAppIntentLocale } from "./app-intents.ts";
 import { fitHead } from "./card-text.ts";
@@ -209,13 +209,30 @@ function stillAllowed(real: TaskResource, allowance: Grant["resources"]): boolea
   }
   return allowance.some((allowed) => {
     if (allowed.kind !== real.kind || (wanted === "write" && allowed.access === "read")) return false;
-    const replaceable = allowance.some((outer) => {
-      const inside = relative(outer.resourceId, allowed.resourceId);
-      return outer.access !== "read" && inside !== "" && !inside.startsWith("..") && !isAbsolute(inside);
-    });
+    const replaceable = allowance.some((outer) => outer.access !== "read" && writtenBelow(outer.resourceId, allowed.resourceId));
     const id = replaceable ? undefined : identity(allowed.resourceId, lstatSync as typeof statSync);
     return id !== undefined && within.includes(id);
   });
+}
+
+/** Whether `path` is below `folder`, by how both are written. */
+function writtenBelow(folder: string, path: string): boolean {
+  const inside = relative(folder, path);
+  return inside !== "" && !inside.startsWith("..") && !isAbsolute(inside);
+}
+
+/**
+ * Whether a link the peer could have made was followed on the way to its folder: the folder itself, or anything from the
+ * outermost folder it was allowed that holds it. Links above that are how this machine lays out its disk (macOS's `/var`),
+ * and are resolved on both sides before comparing.
+ */
+function followedWithin(named: string, real: string, allowance: Grant["resources"]): boolean {
+  const path = resolve(named);
+  const outermost = allowance
+    .filter((entry) => writtenBelow(entry.resourceId, path))
+    .reduce((top, entry) => (entry.resourceId.length < top.length ? entry.resourceId : top), path);
+  const above = dirname(outermost);
+  return real !== join(resolvedFolder(above), relative(above, path));
 }
 
 /** How long past its wall-clock budget a worker on a model may take before its process is ended as unfinished. */
@@ -2100,13 +2117,16 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       const reach = actionEnvelope(deps.conductor.nodeId, undefined, resources, origin.allowedCategories);
       const real = reach.resources ?? [];
       const dataDir = deps.dataDir;
+      // What was allowed still says where the peer could have planted a link after it runs out; only a live one lets
+      // a followed link through.
+      const recorded = origin.kind === "delegated" ? getPeerAllowance(deps.conductor.db, origin.peerNodeId)?.grant.resources ?? [] : [];
       const allowance = origin.kind === "delegated"
         ? livePeerAllowance(deps.conductor.db, origin.peerNodeId, deps.conductor.now())?.grant.resources ?? []
         : [];
       widened = resources.find((resource, index) =>
         delegated
           ? (dataDir !== undefined && touchesClarkData(real[index]!.path, dataDir)) ||
-            (real[index]!.path !== resolve(resource.path) && !stillAllowed(real[index]!, allowance))
+            (followedWithin(resource.path, real[index]!.path, recorded) && !stillAllowed(real[index]!, allowance))
           : envelope !== undefined && envelopeWidening({ ...reach, resources: real.slice(index, index + 1) }, envelope).length > 0,
       )?.path;
       const folders = real.filter((resource) => resource.kind === "folder");
