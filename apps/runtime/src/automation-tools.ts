@@ -162,7 +162,7 @@ function describe(intent: PersistentIntent, runs: readonly { state: string; crea
   const channels = (intent.envelope?.deliveryTargets ?? []).flatMap((target) =>
     target.kind === "channel" ? [`${target.target} on ${target.on.join("/")} as “${target.label ?? ""}”`] : [],
   );
-  const limit = intent.envelope?.budget?.maxWallClockMs;
+  const limit = intent.do.kind === "task" ? intent.envelope?.budget?.maxWallClockMs : undefined;
   const limited = limit === undefined ? "" : ` · each run stopped after ${String(limit / 60_000)} min`;
   const sends = channels.length === 0 ? "" : ` · sends a status line to ${channels.join(", ")}`;
   return `- ${intent.intentId} · ${intent.state} · ${intent.summary}\n  when ${describeWhen(intent)} → ${describeDo(intent.do, Boolean(intent.namedProject))}${limited}${sends} · ${lately}${reason}${next}`;

@@ -56,5 +56,5 @@ export function actionEnvelope(
 export function intentEnvelope(nodeId: string, action: IntentAction, budget?: ExecutionEnvelope["budget"]): ExecutionEnvelope {
   return action.kind === "task"
     ? actionEnvelope(nodeId, action.executor, action.resources, action.allowedCategories, budget)
-    : actionEnvelope(nodeId, undefined, [], []);
+    : actionEnvelope(nodeId, undefined, [], [], budget); // A reminder runs nothing, so it is past no limit.
 }

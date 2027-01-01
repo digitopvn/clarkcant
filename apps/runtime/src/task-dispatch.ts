@@ -1,6 +1,6 @@
 import type { ChildProcess } from "node:child_process";
-import { realpathSync } from "node:fs";
-import { isAbsolute, relative, sep } from "node:path";
+import { lstatSync, realpathSync, statSync } from "node:fs";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 
 import type {
   AppIntentLocale,
@@ -8,10 +8,12 @@ import type {
   CapabilityDescriptor,
   CapabilityRef,
   EffectCategory,
+  Grant,
   Instant,
   Principal,
   TaskId,
   TaskRecord,
+  TaskResource,
 } from "@clarkcant/contracts";
 import {
   DEFAULT_ALLOWED_DATA_CLASSES,
@@ -67,7 +69,7 @@ import {
   type ManagedDiffStatus,
   type ManagedWorktree,
 } from "@clarkcant/project-work";
-import { appendAuditEvent, getPersistentIntent, getTask, oneRow, parseJson, recordRun, transaction, type Database } from "@clarkcant/storage";
+import { appendAuditEvent, getPersistentIntent, getTask, livePeerAllowance, oneRow, parseJson, recordRun, transaction, type Database } from "@clarkcant/storage";
 
 import { preferredAppIntentLocale } from "./app-intents.ts";
 import { fitHead } from "./card-text.ts";
@@ -181,6 +183,37 @@ function outputName(path: string, roots: readonly string[]): string | undefined 
     }
   }
   return undefined;
+}
+
+/**
+ * Whether the place a link led to is still one the peer was allowed. Told apart by what the file system says a folder
+ * is; the allowed folder itself is not followed if it is a link, so replacing it with one gives nothing away. A folder
+ * inside one the peer may write is left to that outer one, since the peer could have put a link on the way to it.
+ */
+function stillAllowed(real: TaskResource, allowance: Grant["resources"]): boolean {
+  const wanted = real.kind === "repository" ? "write" : real.access;
+  const identity = (path: string, stat: typeof statSync): string | undefined => {
+    try {
+      const { dev, ino } = stat(path, { bigint: true })!;
+      return ino === 0n ? undefined : `${String(dev)}:${String(ino)}`;
+    } catch {
+      return undefined;
+    }
+  };
+  const within: (string | undefined)[] = [];
+  for (let at = real.path; ; at = dirname(at)) {
+    within.push(identity(at, statSync));
+    if (real.kind === "repository" || dirname(at) === at) break;
+  }
+  return allowance.some((allowed) => {
+    if (allowed.kind !== real.kind || (wanted === "write" && allowed.access === "read")) return false;
+    const replaceable = allowance.some((outer) => {
+      const inside = relative(outer.resourceId, allowed.resourceId);
+      return outer.access !== "read" && inside !== "" && !inside.startsWith("..") && !isAbsolute(inside);
+    });
+    const id = replaceable ? undefined : identity(allowed.resourceId, lstatSync as typeof statSync);
+    return id !== undefined && within.includes(id);
+  });
 }
 
 /** How long past its wall-clock budget a worker on a model may take before its process is ended as unfinished. */
@@ -2051,17 +2084,21 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     // name the task records, which its worktree and diff go by, while git is run in the folder checked here.
     const origin = task.origin;
     const envelope = origin?.kind === "persistent" ? getPersistentIntent(deps.conductor.db, origin.intentId)?.envelope : undefined;
-    // Work a peer handed over is followed the same way: a link inside an allowed folder must not lead its worker out of
-    // the folders this node owns, or into its data folder.
+    // Work a peer handed over is followed the same way: a link must not lead its worker out of the folders this node
+    // owns or the peer was allowed, or into this node's data folder.
     const delegated = origin?.kind === "delegated";
     let widened: string | undefined;
     if (origin?.kind === "delegated" || (origin?.kind === "persistent" && envelope !== undefined)) {
       const reach = actionEnvelope(deps.conductor.nodeId, undefined, resources, origin.allowedCategories);
       const real = reach.resources ?? [];
       const dataDir = deps.dataDir;
-      widened = resources.find((_, index) =>
+      const allowance = origin.kind === "delegated"
+        ? livePeerAllowance(deps.conductor.db, origin.peerNodeId, deps.conductor.now())?.grant.resources ?? []
+        : [];
+      widened = resources.find((resource, index) =>
         delegated
-          ? dataDir !== undefined && touchesClarkData(real[index]!.path, dataDir)
+          ? (dataDir !== undefined && touchesClarkData(real[index]!.path, dataDir)) ||
+            (real[index]!.path !== resolve(resource.path) && !stillAllowed(real[index]!, allowance))
           : envelope !== undefined && envelopeWidening({ ...reach, resources: real.slice(index, index + 1) }, envelope).length > 0,
       )?.path;
       const folders = real.filter((resource) => resource.kind === "folder");
