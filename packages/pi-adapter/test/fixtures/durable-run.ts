@@ -35,6 +35,7 @@ export interface Scripted {
   limits?: DurableBackendOptions["limits"];
   compaction?: DurableBackendOptions["compaction"];
   note?: string;
+  onResumeError?: DurableBackendOptions["onResumeError"];
 }
 
 export function scriptedBackend(script: Scripted) {
@@ -64,6 +65,7 @@ export function scriptedBackend(script: Scripted) {
     ],
     authorize: ({ tool }) => script.onAuthorize?.(tool) ?? true,
     limits: { retry: { enabled: true, maxRetries: 3, baseDelayMs: 10 }, ...script.limits },
+    ...(script.onResumeError === undefined ? {} : { onResumeError: script.onResumeError }),
     ...(script.compaction === undefined ? {} : { compaction: script.compaction }),
   });
   return { backend, faux };

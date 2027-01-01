@@ -4,10 +4,7 @@
  * One backend owns a run's execution lifecycle: it is recorded before anything executes, survives a restart, and no
  * other backend or recovery path may resume that run. A backend executes inside the host's authority; it holds none.
  */
-import { z } from "zod";
-
-export const executionBackendIdSchema = z.enum(["pi-coding-agent", "pi-durable"]);
-export type ExecutionBackendId = z.infer<typeof executionBackendIdSchema>;
+export type ExecutionBackendId = "pi-coding-agent" | "pi-durable";
 
 /** What a backend is asked to own. `goal` is the request, never a credential. */
 export interface ExecutionRequest {
