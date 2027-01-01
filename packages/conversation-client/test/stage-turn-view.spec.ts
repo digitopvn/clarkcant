@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { dayStarts } from "../src/stage/day-labels.ts";
 import { linkTo } from "../src/stage/stage-links.tsx";
-import { LIFTED_BLOCK, newestResultRange, replyHeadline, resultsIn, turnElapsedMs, turnSteps, withoutLifted } from "../src/stage/turn-view.ts";
+import { LIFTED_BLOCK, onlyResults, replyHeadline, resultsIn, stageResults, turnElapsedMs, turnSteps, withoutLifted } from "../src/stage/turn-view.ts";
 
 const text = (content: string) => ({ type: "text", format: "plain", content, streaming: false });
 const surface = { type: "surface", snapshot: { textAlternative: "A table." } };
@@ -45,9 +45,51 @@ describe("what the stage draws from a turn", () => {
     expect(resultsIn([message("a", "assistant", [modelNote(10)])], 0, 1)).toEqual([]);
   });
 
-  it("holds the newest turn that made something beside the open chat", () => {
-    expect(newestResultRange(conversation)).toEqual([0, 2]);
-    expect(newestResultRange([message("a", "user", [text("hi")])])).toEqual([0, 0]);
+  const keys = (messages: typeof conversation, turnStart: number, answered?: string[]): string[] =>
+    stageResults(messages, turnStart, answered).map((result) => result.key);
+
+  it("keeps the newest thing made through follow-ups that make nothing, and while one is on its way", () => {
+    expect(keys(conversation, 2)).toEqual(["m1#1"]);
+    // A message not yet stored starts a turn after the last row.
+    expect(keys(conversation, conversation.length)).toEqual(["m1#1"]);
+    expect(keys([message("a", "user", [text("hi")])], 0)).toEqual([]);
+  });
+
+  it("holds only the newest results when the loaded messages have no end to their turn", () => {
+    const many = Array.from({ length: 15 }, (_, index) => message(`n${String(index)}`, "assistant", [surface]));
+    expect(keys(many, 0)).toHaveLength(12);
+    expect(keys(many, 0).at(0)).toBe("n3#0");
+    expect(keys(many, 0).at(-1)).toBe("n14#0");
+  });
+
+  it("replaces it once a later turn makes something new", () => {
+    const next = [...conversation, message("m4", "user", [text("again")]), message("m5", "assistant", [surface])];
+    expect(keys(next, 4)).toEqual(["m5#0"]);
+    expect(keys([...next, message("m6", "user", [text("ok")])], 6)).toEqual(["m5#0"]);
+  });
+
+  it("does not carry questions, command answers or notices into later turns", () => {
+    const card = (type: string, extra: Record<string, unknown> = {}) => ({ type, ...extra });
+    const talk = [
+      ...conversation,
+      message("m4", "user", [text("/sessions")]),
+      message("m5", "assistant", [card("command-card"), card("system-card", { status: "failed" }), card("approval-card")]),
+      message("m6", "user", [text("and")]),
+    ];
+    expect(keys(talk, 4)).toEqual(["m1#1", "m5#0", "m5#1", "m5#2"]);
+    expect(keys(talk, 6)).toEqual(["m1#1"]);
+  });
+
+  it("keeps a question just answered while its answer is handled, and no longer", () => {
+    const asked = [
+      message("a", "user", [text("ask me")]),
+      message("q", "assistant", [{ type: "question-card", questionId: "q1", status: "waiting" }]),
+      message("u", "user", [text("This project")]),
+      message("r", "assistant", [text("Noted.")]),
+    ];
+    expect(keys(asked, 2, ["q1"])).toEqual(["q#0"]);
+    expect(keys(asked, 2, [])).toEqual([]);
+    expect(keys([...asked, message("v", "user", [text("next")])], 4, ["q1"])).toEqual([]);
   });
 
   it("keeps a turn the node carried on itself in one piece", () => {
@@ -57,8 +99,14 @@ describe("what the stage draws from a turn", () => {
       message("h", "user", [text("carry on")], { kind: "host-continuation" }),
       message("b", "assistant", [text("Done.")]),
     ];
-    expect(newestResultRange(carried)).toEqual([0, 4]);
+    expect(keys(carried, 0)).toEqual(["a#0"]);
     expect(replyHeadline(carried)).toEqual({ head: "Done.", detail: "" });
+  });
+
+  it("cuts an earlier message down to the results it left", () => {
+    const made = conversation[1]!;
+    expect(onlyResults(made, new Set(["m1#1"])).blocks.map((block) => block.type)).toEqual([LIFTED_BLOCK, "surface"]);
+    expect(onlyResults(made, new Set(["m1"]))).toBe(made);
   });
 
   it("splits the reply at its first sentence", () => {

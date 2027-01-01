@@ -43,3 +43,6 @@ button.pin:hover:not(:disabled) { background: #ffe79c; }
   .work { grid-template-columns: 48px minmax(0, 1fr); grid-template-rows: 420px auto; }
   .panel { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--st-line); }
 }
+
+/* The format sits beside the export buttons at its own width. */
+.toolbar select { width: auto; }

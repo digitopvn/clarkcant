@@ -22,6 +22,7 @@ interface Placement {
  */
 export function SelectionToolbar({
   container,
+  also,
   onAttach,
   onExplain,
   onContinue,
@@ -30,6 +31,8 @@ export function SelectionToolbar({
 }: {
   /** The transcript. A selection anywhere else on the page is not what this is for. */
   container: RefObject<HTMLElement | null>;
+  /** A selector for the places outside it that show what the transcript holds, such as a result card on the stage. */
+  also?: string;
   onAttach: (text: string) => void;
   onExplain: (text: string) => void;
   onContinue: (text: string) => void;
@@ -60,7 +63,7 @@ export function SelectionToolbar({
       const range = selection.getRangeAt(0);
       const node = range.commonAncestorContainer;
       const element = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
-      if (text === undefined || element === null || !inside.contains(element)) {
+      if (text === undefined || element === null || !(inside.contains(element) || (also !== undefined && element.closest(also) !== null))) {
         setPlacement(undefined);
         return;
       }
@@ -73,7 +76,7 @@ export function SelectionToolbar({
     // Once on mount as well, because a selection made before this rendered is still a selection.
     read();
     return () => document.removeEventListener("selectionchange", read);
-  }, [container]);
+  }, [also, container]);
 
   if (placement === undefined) {
     // The status outlives the menu: the menu goes away with the selection, and an answer that vanished with it would

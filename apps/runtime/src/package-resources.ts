@@ -7,6 +7,7 @@ import {
   DEFAULT_RESOURCE_PROFILE,
   describeResourceProfile,
   type DeclaredReach,
+  type PackageGeneration,
   type PackageManifest,
   type SkippedFacetsRecord,
   type ResourceGrant,
@@ -15,7 +16,7 @@ import {
   type ResourceRequest,
   type ServiceConnectionRequirement,
 } from "@clarkcant/contracts";
-import { type DirectoryIndexState, readPackage } from "@clarkcant/core";
+import { type DirectoryIndexState, installedBuiltInRoot, readPackage } from "@clarkcant/core";
 
 import { packageRootFrom, type ServiceHost } from "./service-host.ts";
 
@@ -101,14 +102,18 @@ export function installedManifest(
     version: string;
     digest: string;
     snapshotDigest?: string | undefined;
+    directorySource?: PackageGeneration["directorySource"];
     /** What its generation's install skipped, which stays out of the manifest read here (`InstalledReadOptions`). */
     skippedFacets?: SkippedFacetsRecord | undefined;
   },
   dataDir: string,
   index: DirectoryIndexState,
 ): PackageManifest | "unreadable" {
-  if (index.kind !== "configured") return "unreadable";
-  const root = packageRootFrom(index.entries, join(dataDir, "package-cache"))(installed);
+  const cacheRoot = join(dataDir, "package-cache");
+  // A built-in's own copy answers for it whatever is listed now.
+  const root =
+    installedBuiltInRoot(installed, cacheRoot) ??
+    (index.kind === "configured" ? packageRootFrom(index.entries, cacheRoot)(installed) : undefined);
   if (root === undefined) return "unreadable";
   try {
     const pkg = readPackage(root, { skippedAtInstall: installed.skippedFacets });

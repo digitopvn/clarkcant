@@ -1,7 +1,9 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+
+import { replyCards, test } from "./layout-journeys.ts";
 
 /**
  * Slash commands, as a person uses them: found after `/` in the composer, answered by the host in the conversation
@@ -39,7 +41,7 @@ async function send(page: Page, text: string): Promise<void> {
 }
 
 function lastCard(page: Page, command: string) {
-  return page.locator(`.cc-row[data-role="assistant"] [data-command="${command}"]`).last();
+  return replyCards(page, `[data-command="${command}"]`).last();
 }
 
 test("a command is found after a slash and answered in the conversation with a card", async ({ page }) => {

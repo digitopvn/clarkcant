@@ -2,7 +2,9 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
+import { expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
+
+import { STAGE_RUN, test } from "./layout-journeys.ts";
 import { holdNodeEvents } from "./node-events-hold.ts";
 
 /**
@@ -77,13 +79,18 @@ async function say(page: Page, text: string): Promise<void> {
   await composer.press("Enter");
 }
 
-/** Ask the fixture model to place a button of one kind, and return the newest button in the conversation. */
+/** Ask the fixture model to place a button of one kind, and return that button, wherever the layout draws it later. */
 async function place(page: Page, kind: "view" | "agent" | "invoke" | "workflow" | "chậm" | `agent ngữ cảnh ${string}`): Promise<Locator> {
   const before = await page.locator("[data-action-widget]").count();
   await say(page, `đặt nút ${kind}`);
   await expect(page.locator("[data-action-widget]")).toHaveCount(before + 1, { timeout: 20_000 });
   // By position, not `.last()`: a later button must not move this locator onto itself.
-  return page.locator("[data-action-widget]").nth(before);
+  const card = page.locator(".cc-onstage-result:has([data-action-widget])");
+  if (!STAGE_RUN || (await card.count()) === 0) return page.locator("[data-action-widget]").nth(before);
+  // The stage lifts the newest button out of its reply and puts it back when a later turn makes something new, so its
+  // position does not last: it is followed by its message instead.
+  const message = await card.getAttribute("data-stage-message");
+  return page.locator(`[data-stage-message="${message}"] [data-action-widget], [data-row-id="${message}"] [data-action-widget]`);
 }
 
 /** Tag and attribute names only: what a button looks like structurally, with everything its props say removed. */

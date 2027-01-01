@@ -79,6 +79,20 @@ pre { padding: 8px; border-radius: 6px; background: var(--doc-field); overflow-x
 code { padding: 0 4px; border-radius: 4px; background: var(--doc-field); }
 .link { text-decoration: underline; }
 .table-wrap { overflow-x: auto; }
+/* An open menu takes its own row: a dropdown would run past the edge of a narrow frame, where nothing can reach it. */
+.menu[open] { flex-basis: 100%; }
+.menu > summary { display: inline-flex; align-items: center; min-height: 32px; padding: 0 12px; cursor: pointer; list-style: none; border: 1px solid var(--doc-line); border-radius: 8px; }
+.menu > summary::after { content: " ▾"; white-space: pre; }
+.menu > summary:focus-visible { outline: 2px solid var(--doc-focus); outline-offset: 2px; }
+.menu-items { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.chart { border-collapse: collapse; width: 100%; }
+.chart caption { text-align: start; font-weight: 700; padding-bottom: 4px; }
+.chart th, .chart td { border: 0; padding: 3px 8px 3px 0; text-align: start; font-weight: 400; }
+.chart th { width: 30%; overflow-wrap: break-word; color: var(--doc-muted); }
+.chart .bar { width: auto; }
+.chart .bar span { display: block; height: 10px; border-radius: 4px; background: var(--doc-accent); }
+.chart .bar span.negative { background: var(--doc-danger); }
+.chart .figure { width: 1%; text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
 table { border-collapse: collapse; width: 100%; }
 th, td { padding: 6px 10px; border: 1px solid var(--doc-line); text-align: left; }
 th { font-size: 12px; color: var(--doc-muted); }

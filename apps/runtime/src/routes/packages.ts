@@ -15,6 +15,8 @@ import {
   resolveFrameAncestors,
   widgetDocument,
   widgetDocumentPolicy,
+  activeGenerations,
+  withInstalledBuiltIns,
 } from "@clarkcant/core";
 import { hasSecret } from "../automation-tools.ts";
 import { refusesConsumer } from "../secret-broker.ts";
@@ -216,7 +218,7 @@ export async function handlePackageRoutes(deps: PackageRouteDeps): Promise<Gatew
       now: nowInstant,
       newId: services.conductor.newId,
     });
-    const index = readNodeDirectory(runtime.dataDir);
+    const index = withInstalledBuiltIns(readNodeDirectory(runtime.dataDir), installed, join(runtime.dataDir, "package-cache"));
 
     return json(200, {
       packages: installed.map((entry) => {
@@ -529,7 +531,11 @@ export async function handlePackageRoutes(deps: PackageRouteDeps): Promise<Gatew
   ) {
     const packageId = segments[1] ?? "";
     const version = segments[2] ?? "";
-    const index = readNodeDirectory(runtime.dataDir);
+    const index = withInstalledBuiltIns(
+      readNodeDirectory(runtime.dataDir),
+      activeGenerations({ db: runtime.db, nodeId: runtime.identity.nodeId }),
+      join(runtime.dataDir, "package-cache"),
+    );
     if (index.kind !== "configured") {
       return fail(
         409,

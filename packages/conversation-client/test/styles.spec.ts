@@ -77,6 +77,7 @@ describe("the stylesheet survives being embedded in TypeScript", () => {
       "cc-orb-aura-ripple": ".cc-orb-aura-ripple",
       "cc-orb-aura-orbit": ".cc-orb-aura-orbit",
       "cc-orb-aura-eq": ".cc-orb-aura-bar",
+      "cc-library-making": ".cc-library-making-bar::after",
     };
 
     const running = [...APP_CSS.matchAll(/animation:\s*(\S+)[^;]*infinite/g)].map((match) => match[1] ?? "");
@@ -397,5 +398,19 @@ describe("the look a theme's identity reaches", () => {
 
   it("keeps the host's own cards edged whatever a card recipe says", () => {
     expect(APP_CSS).toMatch(/\.cc-card\[data-owner="host"\]\s*\{\s*border-color:\s*var\(--cc-border\);/);
+  });
+});
+
+describe("what the host draws over the page", () => {
+  /** The layer of the first rule for this selector that names one. */
+  const layer = (selector: string): number => {
+    const rule = new RegExp(`\\n\\${selector} \\{[^}]*?z-index: (\\d+)`, "u").exec(APP_CSS);
+    expect(rule, selector).not.toBeNull();
+    return Number(rule?.[1]);
+  };
+
+  it("keeps the question about a deletion and the screens notice above the view of an agent's run", () => {
+    expect(layer(".cc-intent-notice")).toBeGreaterThan(layer(".cc-agent-view"));
+    expect(layer(".cc-screens-notice")).toBeGreaterThan(layer(".cc-agent-view"));
   });
 });

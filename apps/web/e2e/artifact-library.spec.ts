@@ -13,7 +13,8 @@ test.setTimeout(180_000);
 
 let node: OwnNode;
 test.beforeEach(async () => {
-  node = await startOwnNode("artifact-library");
+  // Without the editors the app ships, so what the library offers follows only what this journey adds.
+  node = await startOwnNode("artifact-library", { CC_BUILTIN_PACKAGES: "off" });
 });
 test.afterEach(async () => {
   await node.stop();

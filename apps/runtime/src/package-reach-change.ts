@@ -5,6 +5,7 @@ import {
   reachSnapshotOfManifest,
   type DirectoryEntry,
   type Notice,
+  type PackageGeneration,
   type ReachChangeView,
   type SkippedFacetsRecord,
   type UnreadListingFields,
@@ -44,10 +45,15 @@ export function noticeUnreadFields(notice: Notice, index: DirectoryIndexState): 
 function installedVersion(
   runtime: Runtime,
   packageId: string,
-): { package_id: string; version: string; digest: string; skippedFacets: SkippedFacetsRecord } | undefined {
-  const row = oneRow<{ package_id: string; version: string; digest: string; skipped: string | null }>(
+):
+  | (Pick<PackageGeneration, "version" | "digest" | "snapshotDigest" | "directorySource"> & {
+      package_id: string;
+      skippedFacets: SkippedFacetsRecord;
+    })
+  | undefined {
+  const row = oneRow<{ package_id: string; version: string; digest: string; skipped: string | null; snapshot: string | null; listed: string | null }>(
     runtime.db,
-    "SELECT package_id, version, digest, document -> '$.skippedFacets' AS skipped FROM package_generations WHERE package_id = ? AND node_id = ? AND superseded_at IS NULL",
+    "SELECT package_id, version, digest, document -> '$.skippedFacets' AS skipped, document ->> '$.snapshotDigest' AS snapshot, document -> '$.directorySource' AS listed FROM package_generations WHERE package_id = ? AND node_id = ? AND superseded_at IS NULL",
     packageId,
     runtime.identity.nodeId,
   );
@@ -55,7 +61,14 @@ function installedVersion(
   // What the install skipped stays out of what it is compared as reaching, as it stays out of what runs; a record that
   // does not parse makes the installed manifest unreadable, so the change is shown as unknown rather than guessed.
   const skippedFacets = row.skipped === null ? [] : readSkippedFacetsRecord(parseRecord(row.skipped));
-  return { package_id: row.package_id, version: row.version, digest: row.digest, skippedFacets };
+  return {
+    package_id: row.package_id,
+    version: row.version,
+    digest: row.digest,
+    snapshotDigest: row.snapshot ?? undefined,
+    directorySource: row.listed === null ? undefined : (parseRecord(row.listed) as PackageGeneration["directorySource"]),
+    skippedFacets,
+  };
 }
 
 function parseRecord(text: string): unknown {
@@ -86,7 +99,7 @@ export function reachChangeAgainstInstalled(
   const installed = installedVersion(runtime, entry.packageId);
   if (installed === undefined || installed.version === entry.version) return undefined;
   const manifest = installedManifest(
-    { packageId: installed.package_id, version: installed.version, digest: installed.digest, skippedFacets: installed.skippedFacets },
+    { ...installed, packageId: installed.package_id },
     runtime.dataDir,
     index,
   );

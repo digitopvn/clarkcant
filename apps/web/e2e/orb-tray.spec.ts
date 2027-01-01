@@ -370,12 +370,8 @@ test("a picture drawn late takes the room kept for it, and the answer stays on t
   expect(await onScreen()).toBe(true);
 });
 
-test("words drawn between the Orb's own scroll and its report do not stop the answer being followed", async ({ page }) => {
-  const { line, onScreen } = await answerUnderFourPictures(page);
-  await expect(tray(page).locator("img.cc-chip-preview")).toHaveCount(4);
-  line("user", "Bốn ảnh này chụp ở đâu?", true);
-  await expect(page.locator("[data-voice-transcript]")).toBeVisible();
-  // A browser reports a scroll on its next frame. The line is made longer before the report of its own scroll arrives.
+/** A browser reports a scroll on its next frame. The answer is made longer before the report of its own scroll arrives. */
+async function lengthenAfterOwnScroll(page: Page): Promise<void> {
   await page.evaluate(() => {
     const scroll = Element.prototype.scrollIntoView;
     Element.prototype.scrollIntoView = function grow(this: Element, options?: boolean | ScrollIntoViewOptions) {
@@ -385,9 +381,70 @@ test("words drawn between the Orb's own scroll and its report do not stop the an
       (this as HTMLElement).style.paddingBottom = "40px";
     };
   });
+}
+
+test("words drawn between the Orb's own scroll and its report do not stop the answer being followed", async ({ page }) => {
+  const { line, onScreen } = await answerUnderFourPictures(page);
+  await expect(tray(page).locator("img.cc-chip-preview")).toHaveCount(4);
+  line("user", "Bốn ảnh này chụp ở đâu?", true);
+  await expect(page.locator("[data-voice-transcript]")).toBeVisible();
+  await lengthenAfterOwnScroll(page);
   line("assistant", "Cả bốn ảnh", false);
   await expect.poll(() => page.locator("[data-voice-transcript-agent]").evaluate((element) => (element as HTMLElement).style.paddingBottom)).toBe("40px");
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   line("assistant", "Cả bốn ảnh đều chụp ở bến Bạch Đằng, ".repeat(5), true);
   await expect.poll(onScreen).toBe(true);
 });
+
+test("an answer that begins after the person went back up is followed from its start", async ({ page }) => {
+  const { line, onScreen } = await answerUnderFourPictures(page);
+  await expect(tray(page).locator("img.cc-chip-preview")).toHaveCount(4);
+  const frames = () => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  line("user", "Bốn ảnh này chụp ở đâu?", true);
+  line("assistant", "Cả bốn ảnh đều chụp ở bến Bạch Đằng, ".repeat(4), true);
+  await expect.poll(onScreen).toBe(true);
+  // Back up to the tray, away from that answer, before Clark begins another one.
+  await page.locator(".cc-voice-body").evaluate((body) => { body.scrollTop = 0; });
+  await frames();
+  expect(await onScreen()).toBe(false);
+  await lengthenAfterOwnScroll(page);
+  line("assistant", "Tất cả", false);
+  await expect.poll(() => page.locator("[data-voice-transcript-agent]").evaluate((element) => (element as HTMLElement).style.paddingBottom)).toBe("40px");
+  await frames();
+  line("assistant", "Tất cả đều chụp buổi chiều, ".repeat(5), true);
+  await expect(page.locator("[data-voice-transcript-agent]")).toContainText("buổi chiều");
+  await expect.poll(onScreen).toBe(true);
+});
+
+test("pictures of the tray that are drawn after Clark's answer do not push it off the screen", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  // The small pictures are held back until the answer is on the screen: how long drawing them takes is the machine's.
+  await page.addInitScript(() => {
+    const held: (() => void)[] = [];
+    const toBlob = HTMLCanvasElement.prototype.toBlob;
+    HTMLCanvasElement.prototype.toBlob = function (done, type, quality) {
+      held.push(() => toBlob.call(this, done, type, quality));
+    };
+    Object.assign(window, { drawPictures: () => held.splice(0).forEach((draw) => draw()) });
+  });
+  const voice = await gateVoice(page);
+  await openApp(page);
+  await openOrb(page);
+  await page.locator("[data-attachment-input]").setInputFiles(
+    await Promise.all([1, 2, 3, 4].map(async (number) => ({ name: `anh-${String(number)}.png`, mimeType: "image/png", buffer: png(20, 20, number * 50) }))),
+  );
+  await expect(rows(page, "attached")).toHaveCount(4, { timeout: 20_000 });
+  // Until it is drawn, a picture is an empty span of the same size, so only an image counts.
+  const pictures = page.locator("[data-tray-row] img.cc-chip-preview");
+  await expect(pictures).toHaveCount(0);
+  const onScreen = () => page.locator("[data-voice-transcript-agent]").evaluate((element) =>
+    element.getBoundingClientRect().bottom <= element.closest(".cc-voice-body")!.getBoundingClientRect().bottom + 1);
+  voice.fromNode(JSON.stringify({ type: "transcript", role: "user", text: "Bốn ảnh này chụp ở đâu?", final: true }));
+  voice.fromNode(JSON.stringify({ type: "transcript", role: "assistant", text: "Cả bốn ảnh đều chụp ở bến Bạch Đằng, ".repeat(4), final: true }));
+  await expect.poll(onScreen).toBe(true);
+
+  await page.evaluate(() => (window as unknown as { drawPictures: () => void }).drawPictures());
+  await expect(pictures).toHaveCount(4);
+  await expect.poll(onScreen).toBe(true);
+});
+

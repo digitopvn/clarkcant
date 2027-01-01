@@ -12,7 +12,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { nowInstant } from "@clarkcant/contracts";
-import { resolveFrameAncestors } from "@clarkcant/core";
+import { bundledPackagesRoot, resolveFrameAncestors } from "@clarkcant/core";
 import { confinement } from "@clarkcant/execution-supervisor";
 import { applyEnvFile } from "@clarkcant/pi-adapter";
 import { DatabaseIsNewerError, DataFolderError, type FinishedRestore } from "@clarkcant/storage";
@@ -49,6 +49,8 @@ import { listenOnUnixSocket, prepareSocketPath } from "./unix-socket.ts";
 import { registerNodeTools } from "./tool-catalogue.ts";
 import { createNodeTools } from "./node-tools.ts";
 import { configureDashboardReview } from "./dashboard-review.ts";
+import { bundledReportLines, syncBundledPackages } from "./application/bundled-packages.ts";
+import { packageInstallDepsOf } from "./application/package-install.ts";
 import { bootNodeServices, type NodeServices } from "./services.ts";
 
 interface CliOptions {
@@ -95,6 +97,26 @@ function useBuiltWebApp(): void {
   if ((process.env["CC_WEB_DIST"] ?? "") !== "") return;
   const built = join(import.meta.dirname, "..", "..", "web", "dist");
   if (existsSync(join(built, "index.html"))) process.env["CC_WEB_DIST"] = built;
+}
+
+/**
+ * The environment file in the start directory may turn the packages this app ships off, and nothing else about them:
+ * whatever folder it named would be installed unasked and labelled as ClarkCant's own. Only the environment the node was
+ * started with can name another app folder. `before` is the value that environment held. True when the file's value
+ * was refused.
+ */
+function refuseBuiltInsFromEnvFile(before: string | undefined): boolean {
+  if (process.env["CC_BUILTIN_PACKAGES"] === before || bundledPackagesRoot(process.env) === undefined) return false;
+  if (before === undefined) delete process.env["CC_BUILTIN_PACKAGES"];
+  else process.env["CC_BUILTIN_PACKAGES"] = before;
+  process.stderr.write("ignored CC_BUILTIN_PACKAGES from the env file: it can only turn the built-in packages off\n");
+  return true;
+}
+
+/** The packages this app ships are listed from its own folder. A value already set is kept, so `off` turns them off. */
+function useBundledPackages(): void {
+  if ((process.env["CC_BUILTIN_PACKAGES"] ?? "") !== "") return;
+  process.env["CC_BUILTIN_PACKAGES"] = join(import.meta.dirname, "..", "..", "..");
 }
 
 /** In both languages: which one the person reads is kept in the very data that is not open yet. */
@@ -152,9 +174,13 @@ async function main(): Promise<void> {
   // `--no-env-file` skips the file entirely. A harness that starts the node from the checkout (the browser suite) needs
   // the node to see exactly the environment it was handed: the file fills variables that are unset *or blank*, so a
   // harness that blanks a provider key would otherwise have it filled back in from a developer's local `.env`.
+  const startedWith = process.env["CC_BUILTIN_PACKAGES"];
   const envFile = options.readEnvFile
     ? applyEnvFile(join(process.cwd(), ".env"), process.env, (path) => readFileSync(path, "utf8"))
     : { loaded: [] as string[] };
+  if (refuseBuiltInsFromEnvFile(startedWith)) {
+    envFile.loaded = envFile.loaded.filter((name) => name.toUpperCase() !== "CC_BUILTIN_PACKAGES");
+  }
   if (envFile.loaded.length > 0) {
     process.stderr.write(`read ${envFile.loaded.length} variable(s) from .env: ${envFile.loaded.join(", ")}\n`);
   }
@@ -169,6 +195,7 @@ async function main(): Promise<void> {
     process.exit(2);
   }
   useBuiltWebApp();
+  useBundledPackages();
 
   // Checked once here, after `.env` is read, so a malformed value stops the node with the reason instead of every
   // widget frame failing later without one.
@@ -460,6 +487,11 @@ async function main(): Promise<void> {
     }
   } catch (cause) {
     process.stderr.write(`could not look into unsettled photo edits: ${cause instanceof Error ? cause.message : String(cause)}\n`);
+  }
+
+  // What ships with the app is installed before anyone can ask for it, so the library offers it from the first page.
+  for (const line of bundledReportLines(await syncBundledPackages(packageInstallDepsOf(services)))) {
+    process.stderr.write(`${line}\n`);
   }
 
   // After recovery, so a task an automation started before the node stopped is already called uncertain rather than

@@ -1,10 +1,11 @@
-import { type RefObject, useEffect, useRef } from "react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 
 import { onDraftRequest } from "../dashboard/draft-request.ts";
 
 import type { MessageKey } from "../i18n/messages.ts";
 import { openStageChat } from "../stage/stage-presence.ts";
 import { type ArtifactCreateRequest, type ArtifactOpenRequest, ArtifactOpenRefused } from "./artifact-library.tsx";
+import { type ArmedCreation, carriesCreation, type Creation, creationSteps, type CreationTurn } from "./creation-progress.ts";
 import { drawnWidget, findWidgetMessage, type RevealHistory, revealLater, revealMessage, scrollToWidget, takePendingReveal } from "./reveal-widget.ts";
 
 /**
@@ -26,9 +27,14 @@ export interface LibraryHostDeps {
   /** Puts the composer on screen: a sentence placed behind the voice screen would not be seen. */
   showComposer: () => void;
   t: (key: MessageKey) => string;
+  /** The turn under way, and the same stop the Stop control uses. Absent where this host sends no turns. */
+  turn?: CreationTurn & { stop: () => unknown };
 }
 
 export interface LibraryHost {
+  /** What a create tile started and is still being made, for the library to show. */
+  creating: Creation | undefined;
+  onCancelCreating: () => void;
   onOpen: (request: ArtifactOpenRequest) => Promise<void>;
   onCreate: (request: ArtifactCreateRequest) => void;
   canShowConversation: (conversationId: string) => boolean;
@@ -72,6 +78,23 @@ export function useLibraryHost(deps: LibraryHostDeps): LibraryHost {
     scrollToWidget(instanceId);
   };
 
+  /* A create tile arms; the send that still carries its sentence is followed until its reply ends. */
+  const armed = useRef<ArmedCreation | undefined>(undefined);
+  const [making, setMaking] = useState<{ kindId: string; request: string } | undefined>(undefined);
+  const busy = deps.turn?.busy === true;
+  const sentText = deps.turn?.sentText;
+  useEffect(() => {
+    if (!busy) {
+      setMaking(undefined);
+      return;
+    }
+    if (armed.current === undefined || sentText === undefined) return;
+    if (carriesCreation(armed.current, sentText)) setMaking({ kindId: armed.current.kindId, request: sentText });
+    armed.current = undefined;
+  }, [busy, sentText]);
+  const creating: Creation | undefined =
+    making === undefined || !busy ? undefined : { ...making, ...creationSteps(deps.turn?.segments ?? []) };
+
   const loaded = deps.history !== undefined;
   const conversationId = deps.conversationId;
   const showPending = useRef(show);
@@ -85,8 +108,13 @@ export function useLibraryHost(deps: LibraryHostDeps): LibraryHost {
   useEffect(() => onDraftRequest(prompt), []);
 
   return {
+    creating,
+    onCancelCreating: () => void latest.current.turn?.stop(),
     canShowConversation,
-    onCreate: (request) => prompt(request.prompt),
+    onCreate: (request) => {
+      armed.current = { kindId: request.kindId, prompt: request.prompt };
+      prompt(request.prompt);
+    },
     onOpen: async (request) => {
       switch (request.type) {
         case "saved-tool":

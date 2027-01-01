@@ -26,6 +26,7 @@ import {
   installedSource,
   type ArtifactKindRegistry,
   type PackageArtifactKind,
+  withInstalledBuiltIns,
 } from "@clarkcant/core";
 import {
   findCompositionByInstance,
@@ -119,12 +120,13 @@ function readPackageKinds(services: ArtifactLibraryServices): {
 } {
   const { db, identity, dataDir } = services.runtime;
   const installed = listInstalledPackages({ db, nodeId: identity.nodeId, now: nowInstant, newId: services.conductor.newId });
-  const index = installed.length === 0 ? undefined : readDirectory({ env: process.env, dataDir });
+  const cacheRoot = join(dataDir, "package-cache");
+  const index =
+    installed.length === 0 ? undefined : withInstalledBuiltIns(readDirectory({ env: process.env, dataDir }), installed, cacheRoot);
   const kinds: PackageArtifactKind[] = [];
   const problems: ArtifactKindProblem[] = [];
   if (index?.kind !== "configured") return { kinds, problems };
 
-  const cacheRoot = join(dataDir, "package-cache");
   for (const pkg of installed) {
     const listed = entryFor(index.entries, pkg);
     // A package whose files cannot be located or read is already reported by the widget and theme listings.

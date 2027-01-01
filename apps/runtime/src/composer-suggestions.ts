@@ -43,6 +43,9 @@ import { slashCommandNote } from "./application/slash-commands.ts";
 /** Rows the picker shows at once: enough to choose from, few enough to read. */
 export const COMPOSER_SUGGESTIONS_MAX = 8;
 
+/** Rows of the list of projects asked for on its own: the recently used ones, more than the picker's share. */
+export const PROJECT_SUGGESTIONS_MAX = 20;
+
 const LABEL_MAX = 120;
 /** A conversation named by its first message is named by the start of it: a label, not a transcript. */
 const OPENING_LABEL_MAX = 60;
@@ -147,9 +150,13 @@ const SKILL_SOURCE: Record<string, { vi: string; en: string }> = {
 
 export async function composerSuggestions(
   services: ReferenceServices,
-  input: { trigger: ComposerTrigger; query: string; conversationId?: string | undefined },
+  input: { trigger: ComposerTrigger; query: string; conversationId?: string | undefined; kind?: "project" | undefined },
   sources: readonly MentionSource[] = MENTION_SOURCES,
 ): Promise<ComposerSuggestionsResponse> {
+  // Only after `@`: the list of projects, without the other kinds taking their share of the rows.
+  if (input.kind === "project" && input.trigger === "@") {
+    return { trigger: input.trigger, query: input.query, suggestions: mentionSuggestions(services, input.query, {}, [projectSource], PROJECT_SUGGESTIONS_MAX) };
+  }
   const suggestions =
     input.trigger === "/"
       ? await skillSuggestions(services, input.query)
@@ -336,11 +343,12 @@ function mentionSuggestions(
   query: string,
   context: MentionContext,
   sources: readonly MentionSource[],
+  limit = COMPOSER_SUGGESTIONS_MAX,
 ): ComposerSuggestion[] {
   const candidates: (MentionCandidate & { group: number })[] = sources.flatMap((source, group) =>
     source.candidates(services, context).map((candidate) => ({ ...candidate, group })),
   );
-  return rankCandidates(candidates, query).map((candidate) => {
+  return rankCandidates(candidates, query, limit).map((candidate) => {
     const reason = sources[candidate.group ?? 0]?.unavailable?.(services, candidate.suggestion);
     return reason === undefined ? candidate.suggestion : { ...candidate.suggestion, disabledReason: reason };
   });

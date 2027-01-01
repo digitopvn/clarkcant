@@ -25,6 +25,7 @@ import {
   type ScrollReport,
 } from "./follow-bottom.ts";
 import { useRevealedMessage } from "./artifact-library/reveal-widget.ts";
+import { holdTranscriptEnd } from "./hold-transcript-end.ts";
 import { useT } from "./i18n/locale-context.tsx";
 import { TimelineMessageRow } from "./TimelineMessageRow.tsx";
 import { computeTranscriptWindow, rowVisibility, sameTranscriptWindow, viewportTopFor, type TranscriptWindow } from "./transcript-window.ts";
@@ -593,6 +594,7 @@ export function JumpToLatest({ scroller, newest }: { scroller: RefObject<HTMLDiv
           const node = scroller.current;
           if (node === null) return;
           node.scrollTo({ top: node.scrollHeight, behavior: followScrollBehavior(node) });
+          holdTranscriptEnd(node);
           setUnseen(false);
           // The button goes with the distance; focus goes to the conversation it brought the reader to.
           node.focus({ preventScroll: true });

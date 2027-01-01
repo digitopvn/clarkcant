@@ -27,6 +27,32 @@ ${S} .cc-body { position: relative; }
 /* The header: model, what needs the person, the library, light or dark, settings and the way into the chat. */
 ${S} .cc-header { min-height: 60px; }
 ${S} .cc-header-end .cc-icon-btn { width: 40px; height: 40px; }
+${S} .cc-header-end { margin-inline-start: auto; }
+${S} .cc-onstage-project { position: relative; min-width: 0; margin-inline-start: var(--cc-space-sm); }
+${S} .cc-onstage-project-pill {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 34px; max-width: min(28ch, 100%);
+  padding: 0 12px; border-radius: 999px; border: 1px solid var(--cc-border);
+  background: var(--cc-stage-surface); color: var(--cc-text); cursor: pointer; font: inherit; font-size: var(--cc-text-label); font-weight: 600;
+}
+${S} .cc-onstage-project-pill span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+${S} .cc-onstage-project-pill svg { flex: none; color: var(--cc-text-muted); }
+/* What a header control or the command bar summons over the stage. */
+${S} .cc-onstage-popover {
+  position: absolute; z-index: 6; top: calc(100% + 8px); left: 0; box-sizing: border-box; width: min(320px, calc(100vw - 24px));
+  max-height: min(60vh, 420px); overflow-y: auto; padding: 8px; text-align: start;
+  background: var(--cc-elevated); border: 1px solid var(--cc-stage-line-strong); border-radius: 16px; box-shadow: var(--cc-stage-shadow);
+}
+${S} .cc-onstage-popover-title { margin: 4px 8px 6px; font-size: var(--cc-text-label); font-weight: 700; color: var(--cc-text-muted); }
+${S} .cc-onstage-popover ul { list-style: none; margin: 0; padding: 0; }
+${S} .cc-onstage-popover li button {
+  display: flex; flex-direction: column; align-items: flex-start; width: 100%; min-height: 40px; justify-content: center; padding: 4px 8px;
+  border: 0; border-radius: 10px; background: transparent; color: var(--cc-text); font: inherit; text-align: start; cursor: pointer;
+  overflow-wrap: anywhere;
+}
+${S} .cc-onstage-popover li button:is(:hover, :focus-visible):not(:disabled) { background: var(--cc-stage-highlight); }
+${S} .cc-onstage-popover li button[aria-current] { font-weight: 700; }
+${S} .cc-onstage-popover li button:disabled { opacity: 0.55; cursor: default; }
+
 ${S} .cc-onstage-model {
   display: inline-flex; align-items: center; gap: 6px; min-height: 34px; max-width: 24ch;
   padding: 0 12px; border-radius: 999px; border: 1px solid var(--cc-border);
@@ -47,7 +73,8 @@ ${S} .cc-onstage-chat kbd, ${S} .cc-onstage-kbd {
 
 /* The Orb. Its canvas is wider than the ball, so the light around it is never cut off; only the ball takes the pointer. */
 ${S} .cc-onstage-top { position: relative; z-index: 0; flex: none; box-sizing: border-box; }
-${S}[data-canvas-open] .cc-onstage-top { display: none; }
+/* The canvas covers the stage. Naming the drawer's state as well outweighs both of its layouts below. */
+${S}[data-stage-chat][data-canvas-open] .cc-onstage-top { display: none; }
 ${S} .cc-onstage-core { display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 0; }
 ${S} .cc-onstage-orb { position: relative; flex: none; }
 ${S} .cc-onstage-orb > .cc-orb-aura { position: absolute; inset: 0; }
@@ -69,6 +96,12 @@ ${S} .cc-onstage-result:focus-visible { outline: 2px solid var(--cc-focus); outl
 ${S} :is(.cc-onstage-result, .cc-assistant-body) > .cc-card { border-radius: 22px; box-shadow: var(--cc-stage-shadow); margin: 0; }
 ${S} .cc-onstage-result .cc-row { animation: none; }
 ${S} .cc-onstage-result .cc-assistant > .cc-avatar { display: none; }
+/* A card beside the Orb is narrow: a long line of a change wraps in it rather than running out of sight. */
+${S} .cc-onstage-result .cc-diff-line { white-space: pre-wrap; }
+${S} .cc-onstage-result :is(.cc-diff-line > code:last-child, .cc-diff-file-head > code) { min-width: 0; overflow-wrap: anywhere; }
+${S} .cc-onstage-result .cc-diff-line > :not(:last-child) { flex: none; white-space: pre; }
+/* The file viewer makes a hunk as wide as its longest line, to scroll it; here the hunk is the card's width instead. */
+${S} .cc-onstage-result .cc-viewer-hunk { min-width: 0; }
 ${S} .cc-onstage-links { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; color: var(--cc-text-tertiary); opacity: 0.6; }
 ${S} .cc-onstage-links path { fill: none; stroke: currentColor; stroke-width: 1.2; stroke-dasharray: 2 6; stroke-linecap: round; }
 ${S} .cc-onstage-links circle { fill: currentColor; }
@@ -91,9 +124,12 @@ ${S} .cc-onstage-step-time, ${S} .cc-onstage-elapsed { font-size: var(--cc-text-
 ${S} .cc-row[data-role="assistant"]:has(.cc-assistant-body:empty) { display: none; }
 ${S} .cc-timeline { padding-bottom: var(--cc-space-lg); }
 
+/* A change opened line by line covers the stage: nothing of the reply peeks out around it, and the sheet says it. */
+${CLOSED}:has(.cc-diff-review) :is(.cc-onstage-top, .cc-scroll) { visibility: hidden; }
+
 /* Chat closed: the Orb with the turn's cards beside it, and the turn's words under it. */
 ${CLOSED} .cc-onstage-top {
-  display: grid; grid-template-columns: minmax(0, 372px) minmax(240px, 552px) minmax(0, 372px); justify-content: center;
+  display: grid; grid-template-columns: minmax(0, 428px) minmax(240px, 528px) minmax(0, 428px); justify-content: center;
   align-items: start; width: 100%; margin-top: auto; padding: clamp(8px, 6vh, 56px) 16px 0;
 }
 ${CLOSED}[data-view="conversation"] .cc-onstage-top { margin-top: 0; z-index: 1; }
@@ -110,7 +146,7 @@ ${CLOSED} .cc-onstage-side {
 }
 /* With cards beside them, the turn's words keep to the middle column. */
 ${CLOSED} .cc-body:has(.cc-onstage-result) :is(.cc-timeline, .cc-onstage-steps) {
-  max-width: min(584px, calc(100vw - 608px)); margin-inline: auto;
+  max-width: min(544px, calc(100vw - 636px)); margin-inline: auto;
 }
 ${CLOSED} .cc-onstage-side[data-side="start"] { grid-column: 1; }
 ${CLOSED} .cc-onstage-side[data-side="end"] { grid-column: 3; }
@@ -128,6 +164,9 @@ ${CLOSED} .cc-row[data-role="user"][data-stage-spoken] .cc-bubble::before { cont
 ${CLOSED} .cc-row[data-role="user"] .cc-bubble p:first-child::before { content: "“"; }
 ${CLOSED} .cc-row[data-role="user"] .cc-bubble p:last-child::after { content: "”"; }
 ${CLOSED} .cc-assistant > .cc-avatar { display: none; }
+/* The Undo under a reply stands under its words: in the middle, or at their start when they are read from the left. */
+${CLOSED} .cc-notice-undo { justify-content: center; padding-left: 0; }
+${CLOSED} .cc-row:has(.cc-text[data-stage-lines]) + .cc-notice-undo { justify-content: flex-start; }
 ${CLOSED} .cc-assistant-body > .cc-evidence { justify-content: center; }
 ${CLOSED} .cc-assistant-body > .cc-text {
   width: 100%; max-width: 640px; margin-inline: auto; text-align: center;
@@ -138,7 +177,7 @@ ${CLOSED} .cc-assistant-body > .cc-text[data-stage-lines], ${CLOSED} .cc-assista
 }
 
 /* The command bar: the microphone, what is typed, and Stop as a control of its own. */
-${CLOSED} .cc-composer-wrap { margin-top: auto; padding-bottom: 24px; }
+${CLOSED} .cc-composer-wrap { margin-top: auto; padding-bottom: 8px; }
 ${CLOSED} .cc-composer-shell {
   display: flex; align-items: center; gap: 10px; max-width: 700px; min-height: 68px; padding: 6px 10px;
   border-radius: 999px; background: var(--cc-card); border: 1px solid var(--cc-stage-line-strong); box-shadow: var(--cc-stage-shadow);
@@ -163,7 +202,15 @@ ${S} .cc-onstage-stop {
 }
 ${S} .cc-onstage-stop:disabled { opacity: 0.45; cursor: default; }
 ${S} .cc-model-switch:not(:has([data-model-note="true"])) { display: none; }
-${S} .cc-hint[data-statusline="true"] { display: none; }
+${CLOSED}:not([data-stage-status="open"]) .cc-hint[data-statusline="true"] { display: none; }
+${S} .cc-onstage-details {
+  display: flex; align-items: center; gap: 4px; margin: 4px auto 0; min-height: 24px; padding: 0 10px; border: 0; border-radius: 999px;
+  background: transparent; color: var(--cc-text-tertiary); font: inherit; font-size: var(--cc-text-label); cursor: pointer;
+}
+${S} .cc-onstage-details:hover, ${S} .cc-onstage-details:focus-visible { color: var(--cc-text); background: var(--cc-stage-chip); }
+${S} .cc-onstage-details[aria-expanded="true"] svg { transform: rotate(180deg); }
+/* Nothing to unfold until the node has said something about the model. */
+${S} .cc-composer-wrap:not(:has(.cc-statusline-part)) .cc-onstage-details { display: none; }
 
 /* Talking: the open session is the command bar, with the microphone that is on where the microphone was. */
 ${VOICE_BAR} {
@@ -205,12 +252,18 @@ ${OPEN} .cc-onstage-chat-head {
 }
 ${S} .cc-onstage-chat-head h2 { margin: 0; font-size: var(--cc-text-body-lg); }
 ${S} .cc-onstage-chat-head p { margin: 0; font-size: var(--cc-text-label); color: var(--cc-text-muted); }
-${OPEN} .cc-row[data-role="user"][data-stage-at]::before {
-  content: attr(data-stage-at); display: block; font-size: var(--cc-text-label); color: var(--cc-text-tertiary);
+/*
+ * Both marks are written after a row is drawn and measured, so neither may change its height: a row that grew then would
+ * move what is being read. The time's line is there from the start, and the day is written in the gap above its first
+ * row, which also lets it move to an older row when an older page arrives.
+ */
+${OPEN} .cc-row[data-role="user"]::before {
+  content: attr(data-stage-at); display: block; height: 1.4em; line-height: 1.4; font-size: var(--cc-text-label); color: var(--cc-text-tertiary);
 }
+${OPEN} [data-row-id][data-stage-day] { position: relative; }
 ${OPEN} [data-row-id][data-stage-day]::before {
-  content: attr(data-stage-day); display: block; align-self: center; text-align: center;
-  font-size: var(--cc-text-label); font-weight: 700; color: var(--cc-text-tertiary);
+  content: attr(data-stage-day); position: absolute; right: 0; bottom: calc(100% + 1px); left: 0; text-align: center; pointer-events: none;
+  font-size: var(--cc-text-label); line-height: 1.1; font-weight: 700; color: var(--cc-text-tertiary);
 }
 ${OPEN} .cc-row[data-role="user"] .cc-bubble {
   border-radius: 18px 18px 6px 18px; background: var(--cc-stage-highlight); border: 1px solid var(--cc-border);
@@ -262,8 +315,12 @@ ${S} .cc-onstage-ref-mark {
   ${OPEN} .cc-onstage-chat-head { grid-row: 1; }
   ${OPEN} .cc-scroll { grid-row: 2; visibility: visible; }
   ${OPEN} .cc-composer-wrap { grid-row: 5; margin-top: 0; padding: 8px 12px 12px; }
-  ${OPEN} .cc-body > :is(.cc-pins, .cc-pin-expanded) { grid-column: 1; grid-row: 1 / -1; align-self: start; margin-top: 168px; }
+  /* Above the stage's own column, which is empty while pins stand here but would still take their clicks. */
+  ${OPEN} .cc-body > :is(.cc-pins, .cc-pin-expanded) { position: relative; z-index: 1; grid-column: 1; grid-row: 1 / -1; align-self: start; margin-top: 168px; }
   ${OPEN}[data-canvas-open] .cc-body > :is(.cc-pins, .cc-pin-expanded) { margin-top: 0; }
+  /* The shelf shares its cell with an open view, whose close button is in the same line: only the pins take a press. */
+  ${OPEN} .cc-body > .cc-pins { pointer-events: none; }
+  ${OPEN} .cc-body > .cc-pins > * { pointer-events: auto; }
   ${OPEN} .cc-body > .cc-canvas { grid-column: 1; grid-row: 1 / -1; inset: 0; border: 0; }
   ${OPEN}[data-canvas-open="beside"] .cc-body { padding-inline-end: 16px; }
   /* The voice bar stands where the drawer's composer is. */
@@ -281,6 +338,11 @@ ${S} .cc-onstage-ref-mark {
 }
 @media (max-width: 599px) {
   ${S} .cc-onstage-model, ${S} .cc-onstage-chat kbd { display: none; }
+  /* The project's name is said, not drawn: the header has no room for it. */
+  ${S} .cc-onstage-project { margin-inline-start: 0; }
+  ${S} .cc-onstage-project-pill { width: 40px; min-height: 40px; justify-content: center; padding: 0; }
+  ${S} .cc-onstage-project-pill > :is(span, svg:last-child) { display: none; }
+  ${S} .cc-onstage-popover { position: fixed; top: 60px; left: 12px; }
   /* The header has to hold five controls: the mark, the inbox and the chat say their names to assistive tech only. */
   ${S} .cc-header > .cc-brand > span, ${S} .cc-header .cc-inbox-mark > span:not(.cc-dot) {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
@@ -302,7 +364,8 @@ ${S} .cc-onstage-ref-mark {
   ${VOICE_BAR} .cc-onstage-stop { width: 40px; padding: 0; gap: 0; font-size: 0; }
 }
 @media (pointer: coarse) {
-  ${S} .cc-onstage-chat, ${S} .cc-onstage-model, ${S} .cc-onstage-step { min-height: 44px; }
+  ${S} .cc-onstage-details { min-height: 44px; }
+  ${S} .cc-onstage-chat, ${S} .cc-onstage-model, ${S} .cc-onstage-step, ${S} .cc-onstage-project-pill, ${S} .cc-onstage-popover li button { min-height: 44px; }
   ${S} .cc-header-end .cc-icon-btn { width: 44px; height: 44px; }
   ${VOICE_BAR} .cc-voice-action-icon { width: 44px; height: 44px; }
 }

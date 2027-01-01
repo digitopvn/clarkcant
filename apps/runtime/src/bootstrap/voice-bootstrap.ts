@@ -63,6 +63,8 @@ import { cancelQuestion, FOLLOW_UP_QUESTION, pendingForConversation, PROJECT_LOO
 import { redactLocalPaths } from "../model-turn.ts";
 import { credentialSources } from "../readiness.ts";
 import { voiceCredential } from "../voice-live-check.ts";
+import { closeLineQuestion } from "../diff-anchor/pointer.ts";
+import { checkPointedLine, lineTurn } from "../diff-anchor/turn.ts";
 import { noteFocusedData } from "../widget-semantic.ts";
 import { meantByTurn, type MeantInput, type MeantTurn } from "../scene-grounding/index.ts";
 import { indexMessages } from "../session-search.ts";
@@ -310,6 +312,11 @@ export function attachNodeVoice(deps: NodeVoiceDeps): NodeVoice {
       };
     },
     meantBySentence: (input) => meantAloud(deps.services, input),
+    diffLine: {
+      check: ({ conversationId, text, withFiles }) => checkPointedLine(deps.services, conversationId, text, withFiles),
+      meant: (input) => saidOfLine(deps.services, input),
+      close: (conversationId) => closeLineQuestion(deps.services, conversationId),
+    },
     /** Run a widget action the person asked for out loud (`spokenWidgetAction`). */
     widgetAction: (input) => spokenWidgetAction(deps.services, input),
     /** The focused widget's offered actions, for a sentence that named none of them (`focusedWidgetActionsContext`). */
@@ -351,6 +358,13 @@ export function attachNodeVoice(deps: NodeVoiceDeps): NodeVoice {
 export function meantAloud(services: NodeServices, input: Omit<MeantInput, "source">): MeantTurn {
   const meant = meantByTurn(services, { ...input, source: "voice" });
   if (meant.kind === "say" && meant.shown) appendHostReply(services, { conversationId: input.conversationId, blocks: meant.shown, at: services.conductor.now() });
+  return meant;
+}
+
+/** What a spoken sentence about the pointed-at line of a diff comes to. What Clark says back is written down as well. */
+export function saidOfLine(services: NodeServices, input: Parameters<typeof lineTurn>[1]): MeantTurn | undefined {
+  const meant = lineTurn(services, input);
+  if (meant?.kind === "say") appendHostReply(services, { conversationId: input.conversationId, text: meant.say, at: services.conductor.now() });
   return meant;
 }
 

@@ -3,6 +3,7 @@ import { nowInstant, type ServiceConnectionRequirement } from "@clarkcant/contra
 
 import type { PackageConnectionBroker } from "../package-connections.ts";
 import { installedConnection, installedManifest } from "../package-resources.ts";
+import { restoreBundledCopy } from "./bundled-packages.ts";
 import type { PackageInstallDeps } from "./package-install.ts";
 import type { TurnOrigin } from "@clarkcant/contracts";
 
@@ -16,6 +17,8 @@ import { readNodeDirectory } from "./widget-dev-store.ts";
  * leaves no account behind: the connection is read from the manifest before the change (once uninstalled, that
  * manifest is no longer the active one), and after a successful uninstall its tokens are revoked at the provider and
  * deleted on this node. Restore and rollback keep the connection, so the restored package works on the same account.
+ *
+ * Restoring a built-in whose files changed with the app installs the copy the app ships now (`restoreBundledCopy`).
  */
 export async function changePackageAndConnection(
   deps: PackageInstallDeps,
@@ -23,7 +26,10 @@ export async function changePackageAndConnection(
   input: { action: PackageChange; packageId: string; source: PackageChangeSource; conversationId?: string; origin?: TurnOrigin },
 ): Promise<PackageChangeOutcome> {
   const connection = input.action === "uninstall" ? declaredConnection(deps, input.packageId) : undefined;
-  const outcome = changePackage(deps, input);
+  let outcome = changePackage(deps, input);
+  if (input.action === "restore" && outcome.kind === "refused" && outcome.code === "VERSION_UNAVAILABLE") {
+    outcome = (await restoreBundledCopy(deps, input)) ?? outcome;
+  }
   if (outcome.kind === "changed" && input.action === "uninstall") {
     await connections?.forget(input.packageId, connection);
   }

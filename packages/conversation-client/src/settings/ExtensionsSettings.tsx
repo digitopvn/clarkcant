@@ -787,11 +787,13 @@ function InstalledPackagesSection({
                 )}
                 <dt>{t("settings.extensions.installed.source")}</dt>
                 {/* The tier the resolver assigned, so "found on the internet" is never dressed up as first-party. */}
-                <dd data-installed-source-tier={entry.source.sourceTier}>
+                <dd data-installed-source-tier={entry.source.sourceTier} data-installed-source-kind={entry.directorySource?.kind}>
                   {/* For a folder, what the node recorded is the path of its own copy, which names nothing the person knows. */}
-                  {(entry as FetchedInstalledPackage).fetchedFrom?.kind === "local"
-                    ? t("settings.extensions.installed.sourceFolder")
-                    : entry.source.rationale === "" ? entry.source.sourceTier : entry.source.rationale}
+                  {entry.directorySource?.kind === "bundled"
+                    ? t("settings.extensions.installed.builtIn")
+                    : (entry as FetchedInstalledPackage).fetchedFrom?.kind === "local"
+                      ? t("settings.extensions.installed.sourceFolder")
+                      : entry.source.rationale === "" ? entry.source.sourceTier : entry.source.rationale}
                 </dd>
                 <dt>{t("settings.extensions.installed.digest")}</dt>
                 <dd>

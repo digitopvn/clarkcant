@@ -2,12 +2,15 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 import { widgetInstanceSchema, widgetSnapshotSchema } from "../../../packages/contracts/src/index.ts";
 import { PRESENTATION_RETENTION } from "../../../packages/conversation-client/src/presentation-retention.ts";
+import { MOST_STAGE_RESULTS } from "../../../packages/conversation-client/src/stage/turn-view.ts";
 import { definitionDigest } from "../../../packages/widget-host/src/index.ts";
 import { IMAGE } from "../../../packs/data-canvas/src/index.ts";
+
+import { STAGE_RUN, test } from "./layout-journeys.ts";
 
 /**
  * A conversation far longer than one timeline page, in a real browser against a real node.
@@ -299,7 +302,7 @@ test("keeps a focused row mounted far from the screen, and an opened fold open w
   await expect(summary).toBeFocused();
 
   // Far below it, at the newest message: the focused row is still in the document, focus still on it.
-  await scrollTo(page, await scroller(page).evaluate((node) => node.scrollHeight));
+  await toNewest(page);
   await expect(row(page, idOf(MESSAGES))).toBeInViewport();
   await expect(row(page, target)).toHaveCount(1);
   await expect(summary).toBeFocused();
@@ -457,8 +460,16 @@ async function sameRow(page: Page, name: string, id: string): Promise<boolean> {
   );
 }
 
+/**
+ * To the end, asked again until the view is there: rows mounted on arrival measure differently from their estimates, more
+ * so in a narrow column such as the stage's drawer, and move the end further down than the first scroll reached.
+ */
 async function toNewest(page: Page): Promise<void> {
-  await scrollTo(page, await scroller(page).evaluate((node) => node.scrollHeight));
+  await expect(async () => {
+    await scrollTo(page, await scroller(page).evaluate((node) => node.scrollHeight));
+    await settle(page);
+    expect(await scroller(page).evaluate((node) => node.scrollHeight - node.scrollTop - node.clientHeight)).toBeLessThanOrEqual(1);
+  }).toPass();
 }
 
 test("rows a person is using stay the same nodes while spacers come and go around them", async ({ page }) => {
@@ -662,6 +673,15 @@ async function releaseScrollReports(page: Page): Promise<void> {
  * With `growBelow`, the streamed reply below is made taller by more than that in the same task, so the two changes land
  * in one layout and the view is never at the bottom for the browser to pull up: the move is the transcript's own.
  */
+/**
+ * For journeys that need whole rows mounted above the screen, or a reply's paragraph to be shorter than it. The stage's
+ * drawer is narrower than the classic column and shorter than its window, so one row or paragraph there can be taller
+ * than the screen; a taller window gives it the proportions these journeys are about.
+ */
+async function roomForTallRows(page: Page): Promise<void> {
+  if (STAGE_RUN) await page.setViewportSize({ width: 1280, height: 1200 });
+}
+
 async function collapseRowsAbove(page: Page, { growBelow = false } = {}): Promise<number> {
   const before = await scroller(page).evaluate((node) => node.scrollTop);
   const collapsed = await scroller(page).evaluate((node, grow) => {
@@ -689,6 +709,7 @@ async function collapseRowsAbove(page: Page, { growBelow = false } = {}): Promis
 }
 
 test("rows above the screen collapsing while a reply arrives do not stop the transcript following it", async ({ page }) => {
+  await roomForTallRows(page);
   const { conversationId } = await seedConversation();
   await scriptReply(page);
   await openConversation(page, conversationId);
@@ -712,6 +733,7 @@ test("rows above the screen collapsing while a reply arrives do not stop the tra
 });
 
 test("more of the reply arriving while the transcript glides down to it is followed too", async ({ page }) => {
+  await roomForTallRows(page);
   const { conversationId } = await seedConversation();
   await scriptReply(page);
   await openConversation(page, conversationId);
@@ -759,6 +781,7 @@ test("more of the reply arriving while the transcript glides down to it is follo
 });
 
 test("a reader's small scroll up while the transcript glides down to the reply is not taken back down", async ({ page }) => {
+  await roomForTallRows(page);
   const { conversationId } = await seedConversation();
   await scriptReply(page);
   await openConversation(page, conversationId);
@@ -842,6 +865,7 @@ test("a reader's small scroll up while the transcript glides down to the reply i
 });
 
 test("a reader who scrolls up while rows above collapse is not taken back down", async ({ page }) => {
+  await roomForTallRows(page);
   const { conversationId } = await seedConversation();
   await scriptReply(page);
   await openConversation(page, conversationId);
@@ -916,6 +940,7 @@ test("the transcript growing taller under a reader following the reply does not 
 test("the transcript's own scroll to the bottom does not hide a reader's scroll up right after it", async ({ page }) => {
   // Reduced motion: the follow is one instant move, the case a smooth glide reports frame by frame.
   await page.emulateMedia({ reducedMotion: "reduce" });
+  await roomForTallRows(page);
   const { conversationId } = await seedConversation();
   await scriptReply(page);
   await openConversation(page, conversationId);
@@ -1278,14 +1303,20 @@ test("pictures scrolled past the budget have their object URLs revoked; drawn an
 
 test("a picture scrolled a little way off is kept, and drawn again without being read again", async ({ page }) => {
   const pictures = await seedPictureConversation();
-  // The one before the newest: the newest row stays mounted wherever the transcript is.
-  const newest = pictures.idOf(PICTURE_MESSAGES - 1);
-  const ref = pictures.refOf(PICTURE_MESSAGES - 1);
+  // The one before the newest: the newest row stays mounted wherever the transcript is. The stage holds the newest
+  // results itself, where no scrolling unmounts them, so there it is the newest picture still drawn in its row.
+  const at = PICTURE_MESSAGES - (STAGE_RUN ? MOST_STAGE_RESULTS + 1 : 1);
+  const newest = pictures.idOf(at);
+  const ref = pictures.refOf(at);
   await watchObjectUrls(page);
   const reads = await servePictures(page);
   await openConversation(page, pictures.conversationId);
   await expect(rows(page)).toHaveAttribute("data-rows-total", String(PICTURE_MESSAGES));
   const shown = row(page, newest).locator(`img[data-image-ref="${ref}"]`);
+  if (STAGE_RUN) {
+    await scrollUntilMounted(page, newest, -1);
+    await shown.scrollIntoViewIfNeeded();
+  }
   await expect(shown).toHaveAttribute("src", /^blob:/u);
   const source = await shown.getAttribute("src");
 
@@ -1297,7 +1328,10 @@ test("a picture scrolled a little way off is kept, and drawn again without being
   expect((await pictureUrls(page)).filter((entry) => entry.ref === ref).map((entry) => entry.revoked)).toEqual([false]);
 
   // Back down: the same URL draws it at once, and the node was asked for it only the first time.
-  await toNewest(page);
+  if (STAGE_RUN) {
+    await scrollUntilMounted(page, newest, 1);
+    await shown.scrollIntoViewIfNeeded();
+  } else await toNewest(page);
   await expect(shown).toBeInViewport();
   await expect(shown).toHaveAttribute("src", source ?? "");
   expect(reads.get(ref)).toBe(1);

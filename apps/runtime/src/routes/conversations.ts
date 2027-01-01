@@ -92,6 +92,7 @@ import {
   unpinInstance,
   type UnavailableCapability,
   widgetOwner,
+  withInstalledBuiltIns,
 } from "@clarkcant/core";
 import {
   type Database,
@@ -178,6 +179,8 @@ import { rememberedTurn } from "../memory-forget-turn.ts";
 import { forgetRequest } from "../memory-words.ts";
 import { projectAliasTurn } from "../project-alias-turn.ts";
 import { answerReadmeQuestion, readmeAnswerTurn, readmeImagesTurn } from "../readme-images-turn.ts";
+import { closeLineQuestion } from "../diff-anchor/pointer.ts";
+import { backgroundLineRefusal, checkPointedLine, lineTurn } from "../diff-anchor/turn.ts";
 import { meantByTurn, type MeantTurn, type TargetMarks } from "../scene-grounding/index.ts";
 import { symbolEditAttempt } from "../symbol-edit-scope.ts";
 import { editAdditionTurn } from "../edit-addition.ts";
@@ -334,7 +337,6 @@ function frameOffscreen(
 }
 
 export function locateIsolatedFrame(runtime: { dataDir: string; db: Database; identity: { nodeId: string } }, widgetId: string) {
-  const index = readNodeDirectory(runtime.dataDir);
   /*
    * The version this node is running comes first. A directory lists every version it knows, and after a rollback the
    * newest listing is not what is installed: the frame must load the code of the active generation, or rolling back
@@ -351,6 +353,8 @@ export function locateIsolatedFrame(runtime: { dataDir: string; db: Database; id
   const otherVersionActive = (entry: DirectoryEntry) =>
     !isActive(entry) && idsOf(entry).some((id) => activePackages.has(id));
   const cacheRoot = join(runtime.dataDir, "package-cache");
+  // A built-in is described from the copy it runs, whatever is listed for it now.
+  const index = withInstalledBuiltIns(readNodeDirectory(runtime.dataDir), generations, cacheRoot);
   /*
    * A local package an active generation installed is read from that generation's snapshot, never from its path. A
    * listing that no longer names what that generation installed is withheld, not read from the path.
@@ -902,6 +906,8 @@ export async function answerQuestionForNode(
     onAppIntent?: (decision: AppIntentDecision) => void;
   },
 ): Promise<{ ok: true; note: string; lookup?: ConductorOutcome } | { ok: false; code: string; message: string }> {
+  // An answer to a card is the next thing said, so a later yes is not the answer about a line of a diff.
+  closeLineQuestion(services, input.conversationId);
   const deps = interactionDepsFor(services, input.conversationId);
   if (input.questionId.startsWith(WORK_QUESTION)) return answerWorkQuestion(services, deps, input);
   if (input.questionId.startsWith(AGENT_SYMBOL_QUESTION)) return answerAgentSymbol(services, deps, input);
@@ -1537,6 +1543,14 @@ async function readSentMessage(
   // A slash command is the host's to answer, before any sentence matching: `/new` is a command, never a sentence.
   // A whole sentence asking for one of the list commands is that command, without a model.
   const slash = parseSlashCommand(text) ?? (input.origin === "person" && !attachedFiles ? sentenceSlashCommand(text) : undefined);
+  // A command cannot answer a question about a line of a diff, and closes it.
+  if (input.origin === "person" && slash !== undefined) closeLineQuestion(services, conversationId);
+  // A change to the line of an open diff is not taken into the background, with files or without (`diff-anchor/turn.ts`).
+  const inBackground = input.origin === "person" && slash?.command === "background" ? backgroundLineRefusal(services, conversationId, slash.argument) : undefined;
+  if (inBackground !== undefined) {
+    const appended = appendHostReply(services, { conversationId, text: inBackground, at: at() as never });
+    return { kind: "intent", said: inBackground, messageId: appended.messageId };
+  }
   // A bare `/background` has no request to be about the files, so it gets its usage hint like any other command.
   if (slash !== undefined && slash.command === "background" && slash.argument !== "" && attachedFiles) {
     return { kind: "message", attachmentRefs: attachments.refs };
@@ -1548,6 +1562,15 @@ async function readSentMessage(
     const appended = appendHostReply(services, { conversationId, blocks: slashCommandBlocks(answer), at: at() as never });
     return { kind: "slash", answer, messageId: appended.messageId };
   }
+
+  // "This line" while a diff is open, or the yes or no to what Clark said back about it (`diff-anchor/turn.ts`).
+  const lineRead = input.origin === "person" ? checkPointedLine(services, conversationId, text, attachedFiles) : undefined;
+  const onLine = lineRead && lineTurn(services, { conversationId, text, check: await lineRead });
+  if (onLine?.kind === "say") {
+    const appended = appendHostReply(services, { conversationId, text: onLine.say, at: at() as never });
+    return { kind: "intent", said: onLine.say, messageId: appended.messageId };
+  }
+  if (onLine?.kind === "data") return { kind: "message", attachmentRefs: attachments.refs, pointed: onLine };
 
   const alias = projectAliasTurn(services, principal.principalId, conversationId, text, input.references, input.origin === "person" && !attachedFiles);
   if (alias) return { kind: "message", attachmentRefs: attachments.refs, resolve: alias.alias,
@@ -1799,9 +1822,9 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       projectCorrection(services.projects, services.runtime.identity.ownerPrincipalId, conversationId, {
         principal, text, attachmentRefs, referenceBlocks: references.blocks, ...composerSurface(request),
       }) === undefined;
-    // A message that points at something is its own turn: its references are briefed into the turn it starts, and
-    // joining a running answer or a background worker would carry its words without them.
-    if (control !== undefined && answering && references.blocks.length > 0) {
+    // A message that points at something is its own turn: what it points at is briefed into the turn it starts, and
+    // joining a running answer or a background worker would carry its words without it.
+    if (control !== undefined && answering && (references.blocks.length > 0 || sent.pointed !== undefined)) {
       control.interrupt(conversationId);
     } else if (control !== undefined && answering) {
       const current = control.watchAnswer?.(conversationId) ??
@@ -2828,6 +2851,9 @@ export async function decideApprovalForNode(
     now: () => input.at as never,
     newId: services.conductor.newId,
   };
+  // As with a question card, an answer is the next thing said, and it may write nothing.
+  closeLineQuestion(services, input.conversationId);
+
   // A task approval has no card - the worker that needed the capability never wrote one - and is decided through
   // its own route (`POST /tasks/:taskId/approvals/:approvalId/decide`), which re-checks the digest against the
   // task itself. `decideApproval`'s row lookup is not scoped by conversation or kind, so without this check a

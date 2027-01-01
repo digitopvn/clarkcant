@@ -39,6 +39,8 @@ const NOT_CLARK: Record<string, readonly string[]> = {
   "apps/cli/src/backup-texts.ts": ["giữ riêng cho mình"],
   "apps/runtime/src/app-intents.ts": ["canvas của mình"],
   "apps/runtime/src/desktop-shot.ts": ["màn hình của mình"],
+  // VI_ME, which reads who a question about a line of a diff is asked for.
+  "apps/runtime/src/diff-anchor/words.ts": ["(?:mình|tôi|tui|em|anh|chị)"],
   "apps/runtime/src/host-text.ts": ["widget của mình", "mà tôi đã ghim"],
   "apps/runtime/src/interactions.ts": ["Mình đã chọn thư mục."],
   "apps/runtime/src/local-project-turn.ts": ["Mình đã chọn thư mục."],
@@ -47,6 +49,7 @@ const NOT_CLARK: Record<string, readonly string[]> = {
   "apps/runtime/src/readme-target.ts": ["(?:mình|tôi|tui|em|minh|toi)"],
   "apps/runtime/src/saved-tools/text.ts": ["Công cụ của tôi"],
   "apps/runtime/src/website-capture-task.ts": ["trình duyệt của mình"],
+  "packages/conversation-client/src/i18n/messages-agent-view.ts": ["dự án của tôi"],
   "packages/conversation-client/src/i18n/messages-backup.ts": ["giữ riêng cho mình"],
   "packages/conversation-client/src/i18n/messages-composition.ts": ["Bỏ phần tôi sửa"],
   "packages/conversation-client/src/i18n/messages-decision-provider.ts": ["có sẵn của mình"],

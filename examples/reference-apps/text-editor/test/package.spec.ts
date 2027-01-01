@@ -48,7 +48,7 @@ describe("the text editor package", () => {
     ]);
     expect(manifest.requestedCapabilities).toEqual([]);
     expect(manifest.permissions).toEqual({ networkOrigins: [], filesystem: [], microphone: false, camera: false, lifecycleScripts: [] });
-    expect(manifest.platforms).toEqual(["darwin-arm64", "linux-x64", "win32-x64", "web"]);
+    expect(manifest.platforms).toEqual(["darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64", "win32-x64", "win32-arm64", "web"]);
   });
 
   it("declares a state that holds file refs and a bounded draft, and nothing else", () => {
