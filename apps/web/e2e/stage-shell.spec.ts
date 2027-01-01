@@ -211,6 +211,44 @@ test("on a wide window a result is a card beside the Orb, and the open chat poin
   await expect(inTranscript).toBeVisible();
 });
 
+test("a later turn moves a clicked card back to the chat, but not one the keyboard is in", async ({ page, request }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await chooseLayout(request, "stage");
+  await openApp(page);
+  const card = page.locator("[data-stage-result]").filter({ hasText: REPORT_TITLE });
+  const laterCard = page.locator("[data-stage-result][data-result-type='code-diff-card']");
+  /** A turn with a card of its own, sent from elsewhere so that the keyboard and the pointer stay where they are. */
+  const turnArrives = async (): Promise<void> => {
+    await expect(page.locator("[data-stage-stop]")).toBeDisabled({ timeout: 20_000 });
+    const conversation = await page.evaluate(() => window.sessionStorage.getItem("cc_conversation"));
+    const sent = await request.post(`${GATEWAY}/conversations/${conversation ?? ""}/messages`, {
+      headers: { authorization: `Bearer ${token()}` },
+      data: { text: "xem diff" },
+    });
+    expect(sent.ok()).toBe(true);
+    await expect(laterCard).toHaveCount(1, { timeout: 20_000 });
+  };
+
+  await say(page, REPORT);
+  await card.locator(".cc-card-title").first().click();
+  await turnArrives();
+  await expect(card).toHaveCount(0);
+
+  await say(page, REPORT);
+  await expect(laterCard).toHaveCount(0, { timeout: 20_000 });
+  const control = card.locator("[data-table-export]");
+  await control.focus();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  await expect(control).toBeFocused();
+  await turnArrives();
+  await expect(control).toBeFocused();
+
+  // Once the keyboard is elsewhere it is an earlier turn's card, and leaves the stage.
+  await page.locator("[data-composer]").focus();
+  await expect(card).toHaveCount(0);
+});
+
 test("the turn's steps are chips, and its cards stay through an approval", async ({ page, request }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await chooseLayout(request, "stage");

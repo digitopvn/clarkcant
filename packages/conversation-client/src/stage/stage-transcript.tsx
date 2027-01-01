@@ -89,6 +89,37 @@ function useEmbedInUse(nodes: () => readonly (HTMLElement | null | undefined)[],
   return embed;
 }
 
+/**
+ * The card or row the keyboard is in. Moving it draws it again, which would drop the keyboard, so it stays until
+ * something else is focused. A press with a pointer shows no focus and holds nothing, except in a field someone types
+ * in. Focus going nowhere, as when a pressed button goes away, does not release it.
+ */
+function useKeyboardRow(nodes: () => readonly (HTMLElement | null | undefined)[], watching: boolean): EmbedInUse | undefined {
+  const [held, setHeld] = useState<EmbedInUse | undefined>(undefined);
+  const read = useRef(nodes);
+  read.current = nodes;
+  useEffect(() => {
+    if (!watching) return undefined;
+    const onFocus = (event: FocusEvent): void => {
+      const target = event.target instanceof Element ? event.target : undefined;
+      const inside = target !== undefined && read.current().some((node) => node?.contains(target) === true);
+      // The message's own slot: a table or a list inside it names its rows with the same attribute.
+      const holder = inside ? target.closest<HTMLElement>(".cc-transcript-slot, [data-stage-message]") : null;
+      const messageId = holder?.dataset.rowId ?? holder?.dataset.stageMessage;
+      const onCard = holder?.dataset.stageMessage !== undefined;
+      const shown = inside && target.matches(":focus-visible");
+      setHeld((current) => {
+        if (messageId === undefined) return undefined;
+        if (current?.messageId === messageId && current.onCard === onCard) return current;
+        return shown ? { messageId, onCard } : undefined;
+      });
+    };
+    document.addEventListener("focusin", onFocus);
+    return () => document.removeEventListener("focusin", onFocus);
+  }, [watching]);
+  return held;
+}
+
 /** Writes a data attribute only when it changes, so marking the rows again while a reply streams leaves them alone. */
 function mark(element: HTMLElement, name: string, value: string | undefined): void {
   if (element.dataset[name] === value) return;
@@ -137,6 +168,7 @@ export function StageTranscript({ pending, ...props }: VirtualTranscriptProps & 
   const playing = usePlayingRows(() => [scroller.current], view.active, scroller);
   const playingOnStage = usePlayingRows(() => [slots?.start, slots?.end], view.active, slots);
   const embed = useEmbedInUse(() => [scroller.current, slots?.start, slots?.end], view.active);
+  const keyboard = useKeyboardRow(() => [scroller.current, slots?.start, slots?.end], view.active);
   useRowMarks(scroller, messages, view.active);
 
   // Kept up whatever is shown, so a message that arrived is announced even when the rows before it are not drawn.
@@ -156,8 +188,9 @@ export function StageTranscript({ pending, ...props }: VirtualTranscriptProps & 
   const start = currentTurnStart(messages, props.undoIndex, pending);
   const waiting = waitingOnPerson(messages, props.blockActions, Date.now());
   // What is being watched, heard or worked in stays where it is: a card stays a card, and a row stays a row.
-  const inCard = (id: string): boolean => playingOnStage.has(id) || (embed?.onCard === true && embed.messageId === id);
-  const inRow = (id: string): boolean => playing.has(id) || (embed?.onCard === false && embed.messageId === id);
+  const used = (onCard: boolean, id: string): boolean => [embed, keyboard].some((use) => use?.onCard === onCard && use.messageId === id);
+  const inCard = (id: string): boolean => playingOnStage.has(id) || used(true, id);
+  const inRow = (id: string): boolean => playing.has(id) || used(false, id);
   // The turn's results and what still stands from before it, with the cards waiting for the person and the ones in use.
   const held = stageResults(messages, start, props.blockActions.answeredQuestions);
   const heldKeys = new Set(held.map((result) => result.key));
