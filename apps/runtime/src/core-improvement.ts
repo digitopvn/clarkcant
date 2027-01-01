@@ -34,15 +34,20 @@ export interface CoreImprovementTarget {
 
 const HOW_TO = "Write the pull request with `gh pr create --draft --title '...' --body '...'` (single quotes, no backticks).";
 
+/** Shells and programs that mostly exist to start another, also refused as an argument of a runner. */
+const SHELLS = [
+  "sh", "bash", "zsh", "dash", "fish", "ksh", "cmd", "powershell", "pwsh", "busybox", "toybox", "env", "sudo", "doas", "su",
+  "xargs", "flock", "nohup", "setsid",
+];
 /** Programs that run a command given to them, so the line does not say what runs. */
 const WRAPPERS = new Set([
-  "sh", "bash", "zsh", "dash", "fish", "ksh", "cmd", "powershell", "pwsh", "env", "sudo", "doas", "xargs", "nohup", "setsid",
+  ...SHELLS, "parallel", "chroot", "unshare", "nsenter", "ionice", "taskset", "setarch", "script", "watch",
   "timeout", "time", "nice", "stdbuf", "eval", "exec", "command", "builtin", "source", ".", "trap", "start", "call",
 ]);
-/** Runners that can start `git` or `gh` from their own arguments. */
+/** Runners that can start `git`, `gh` or a shell from their own arguments. */
 const RUNNERS = new Set(["npx", "bunx", "pnpm", "yarn", "npm", "corepack"]);
 /** Git steps that stay in this checkout and change no configuration, remote or upstream. */
-const LOCAL_GIT = new Set(["add", "blame", "commit", "diff", "grep", "log", "ls-files", "mv", "restore", "rev-parse", "rm", "show", "status"]);
+const LOCAL_GIT = new Set(["add", "blame", "commit", "diff", "log", "ls-files", "mv", "restore", "rev-parse", "rm", "show", "status"]);
 const BRANCH_READS = new Set(["--show-current", "--list", "-a", "-r", "-v", "-vv"]);
 const GH_READS: Readonly<Record<string, ReadonlySet<string>>> = {
   issue: new Set(["list", "view"]),
@@ -94,7 +99,8 @@ export function coreImprovementCommandRefusal(
     const program = programOf(head);
     if (head.includes("=") || WRAPPERS.has(program)) return refused;
     if (program === "find" && words.some((word) => /^-(exec|execdir|ok|okdir)$/u.test(word))) return refused;
-    if (RUNNERS.has(program) && words.slice(1).some((word) => ["git", "gh"].includes(programOf(word)))) return refused;
+    if (RUNNERS.has(program) && words.slice(1).some((word) =>
+      ["git", "gh", ...SHELLS].includes(programOf(word)) || /^(-c|--call|--shell-mode)(=|$)/u.test(word))) return refused;
     const [, sub = "", action = ""] = words;
     // The two outward steps, each as a command of its own.
     const pushes = program === "git" && sub === "push";
