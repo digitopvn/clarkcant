@@ -137,10 +137,25 @@ describe("/terminal and /voice", () => {
     expect(services.terminals.list()).toHaveLength(0);
   });
 
-  it("says why when the folder does not exist, and opens nothing", async () => {
-    await say(`/terminal ${join(dir, "missing")}`);
+  it("says why in the person's language when the folder does not exist, and opens nothing", async () => {
+    const answered = () => JSON.stringify(messagesSince(services.runtime.db, "conv_list", 0, 40).at(-1)?.blocks);
+    const missing = join(dir, "missing");
+    await say(`/terminal ${missing}`);
+    expect(answered()).toContain(`Không có thư mục ${missing}`);
+    expect((await call("PUT", "/preferences/experience.language", { value: "en" })).status).toBe(200);
+    await say(`/terminal ${missing}`);
+    expect(answered()).toContain(`There is no folder ${missing}`);
     expect(terminalCards()).toHaveLength(0);
     expect(services.terminals.list()).toHaveLength(0);
+  });
+
+  it("reports the failure the node really had, not a guess", async () => {
+    expect((await call("PUT", "/preferences/experience.language", { value: "en" })).status).toBe(200);
+    services.terminals.open = async () => ({ ok: false, reason: "x", reasonEn: "this computer cannot open a command window: no pty" });
+    await say("/terminal");
+    const text = JSON.stringify(messagesSince(services.runtime.db, "conv_list", 0, 40).at(-1)?.blocks);
+    expect(text).toContain("cannot open a command window: no pty");
+    expect(terminalCards()).toHaveLength(0);
   });
 
   it("opens a shell for the person and writes its host card, or says the node has none", async () => {

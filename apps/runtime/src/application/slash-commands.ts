@@ -305,8 +305,7 @@ async function terminalAnswer(
   const cwd = named === "" ? homedir() : resolve(homedir(), named);
   const opened = await services.terminals.open({ cwd, conversationId: input.conversationId });
   if (!opened.ok) {
-    // The registry's own reason is written in Vietnamese; an English reader is told what is true without it.
-    return { text: say(`Không mở được terminal: ${opened.reason}`, "Couldn't open a terminal. Check that the folder exists and close a terminal if many are open.") };
+    return { text: say(`Không mở được terminal: ${opened.reason}`, `Couldn't open a terminal: ${opened.reasonEn}`) };
   }
   const card = terminalSessionCardSchema.parse(terminalCard(services.conductor.newId, opened.info, {}));
   return { text: say("Đã mở terminal trong cuộc trò chuyện.", "Opened a terminal in the conversation."), extraBlocks: [card as MessageBlock] };

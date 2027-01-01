@@ -647,7 +647,7 @@ A reversible action should create an ephemeral Undo affordance in the timeline/s
 - local note edit;
 - file move when the underlying capability supports rollback.
 
-The pin shelf's Expand opens a pinned view live, and closing a view opened that way puts it back on the shelf; its ×
+The pin shelf's Expand, offered where a pinned view has a live one, opens it, and closing a view opened that way puts it back on the shelf; its ×
 unpins it.
 
 Do not promise Undo for irreversible external actions.

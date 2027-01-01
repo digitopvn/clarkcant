@@ -1861,7 +1861,7 @@ carries a path.
 | GET | `/conversations/{id}/widgets/{instanceId}/draft` | – `{ version, draft?, baseRevision?, savedAt? }`: what was typed into a note or a form and not yet saved. **Person-only** |
 | PUT | `/conversations/{id}/widgets/{instanceId}/draft` | `{ expectedVersion, draft, baseRevision? }`, `draft: null` to drop it; `200 { version }`, or `409 DRAFT_CHANGED` with what is kept now. Only `canvas.note@1` and `canvas.form@1` (`400 DRAFT_UNSUPPORTED`). A form's draft may name `awaitingApproval`, the approval its values were sent to wait on; once that has run, the next read drops the draft. **Person-only** |
 | PUT | `/conversations/{id}/pins/{pinId}/refresh-policy` | `{ refreshPolicy: "on-open" \| "bounded-interval" }` — the person's standing grant to keep a pinned view up to date, and taking it back. **Person-only** |
-| PUT | `/conversations/{id}/pins/{pinId}/display-mode` | `{ displayMode: "compact" \| "expanded" }` — open a pinned view from the shelf, or put it back there. The pin and its refresh grant stay |
+| PUT | `/conversations/{id}/pins/{pinId}/display-mode` | `{ displayMode: "compact" \| "expanded" }` — open a pinned view from the shelf, or put it back there. The pin and its refresh grant stay; the node remembers a pin opened from the shelf and marks it `fromShelf` in the timeline |
 | POST | `/conversations/{id}/pins/{pinId}/refresh` | – `{ allowed, nextInMs? }`: whether a pinned view may read itself again now, at most once in 15 minutes per pin; without the grant, `{ allowed: false }`. **Person-only** |
 
 **On a machine surface, the five write routes go through the execution policy.** Create, chunks, finalize, attach and

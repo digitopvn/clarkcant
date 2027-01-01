@@ -6,6 +6,7 @@ import type { GatewayClient, Timeline } from "./api.ts";
 import { AwayOnCanvas, type DrawnOnCanvas } from "./canvas/chat-surface.tsx";
 import { LiveSlot } from "./canvas/live-surfaces.tsx";
 import { useT } from "./i18n/locale-context.tsx";
+import { resolveRenderer } from "./renderers.tsx";
 
 export interface ConversationPinSurfacesProps {
   client: GatewayClient;
@@ -37,30 +38,6 @@ export function pinLabel(props: Record<string, unknown> | undefined): string | u
     if (typeof value === "string" && value.trim() !== "") return value.trim();
   }
   return undefined;
-}
-
-/**
- * The pins this tab opened from the shelf, so closing one puts it back there. A view opened from a card pins itself only
- * to be shown, and closing that one unpins as it always did. Kept for the tab, so a reload does not lose the person's pin.
- */
-const FROM_SHELF_KEY = "cc-pins-from-shelf";
-function fromShelf(): Set<string> {
-  try {
-    const stored: unknown = JSON.parse(sessionStorage.getItem(FROM_SHELF_KEY) ?? "[]");
-    return new Set(Array.isArray(stored) ? stored.filter((id): id is string => typeof id === "string") : []);
-  } catch {
-    return new Set();
-  }
-}
-function keepFromShelf(pinId: string, kept: boolean): void {
-  const ids = fromShelf();
-  if (kept) ids.add(pinId);
-  else ids.delete(pinId);
-  try {
-    sessionStorage.setItem(FROM_SHELF_KEY, JSON.stringify([...ids].slice(-32)));
-  } catch {
-    // Storage refused: closing unpins, which is what closing did before the shelf could open a view.
-  }
 }
 
 /**
@@ -100,7 +77,8 @@ export function ConversationPinSurfaces({
               data-refresh-policy={pin.refreshPolicy}
             >
               <span>{pinLabel(instance?.props) ?? t("widgets.pins.untitled")}</span>
-              {pin.displayMode === "expanded" || instance === undefined ? null : (
+              {/* A widget this app draws itself is whole where it was shown and has no live view to open. */}
+              {pin.displayMode === "expanded" || instance === undefined || resolveRenderer(instance.definitionId) !== undefined ? null : (
                 <button
                   type="button"
                   aria-label={`${t("widgets.pins.expand")}: ${pinLabel(instance.props) ?? t("widgets.pins.untitled")}`}
@@ -109,7 +87,6 @@ export function ConversationPinSurfaces({
                   onClick={(event) => {
                     if (conversationId === undefined) return;
                     liveTrigger.current = event.currentTarget;
-                    keepFromShelf(pin.pinId, true);
                     void client
                       .setPinDisplayMode(conversationId, pin.pinId, "expanded")
                       .then((result) => applyTimeline(result.timeline))
@@ -164,9 +141,8 @@ export function ConversationPinSurfaces({
                 canvas?.bringBack(pin.instanceId);
                 // A view opened from the shelf goes back there. Any other expanded pin exists only because its view does,
                 // and leaving it behind would make the next render open it again.
-                const shelved = fromShelf().has(pin.pinId);
-                keepFromShelf(pin.pinId, false);
-                void (shelved
+                // The node remembers which it was, so another screen or a restarted app closes it the same way.
+                void (pin.fromShelf === true
                   ? client.setPinDisplayMode(conversationId, pin.pinId, "compact")
                   : client.unpin(conversationId, pin.pinId))
                   .then((result) => applyTimeline(result.timeline))

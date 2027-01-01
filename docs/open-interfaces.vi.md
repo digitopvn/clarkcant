@@ -1885,7 +1885,7 @@ câu trả lời nào mang đường dẫn.
 | GET | `/conversations/{id}/widgets/{instanceId}/draft` | – `{ version, draft?, baseRevision?, savedAt? }`: những gì đã gõ vào ghi chú hoặc form mà chưa lưu. **Chỉ người dùng** |
 | PUT | `/conversations/{id}/widgets/{instanceId}/draft` | `{ expectedVersion, draft, baseRevision? }`, `draft: null` để bỏ; `200 { version }`, hoặc `409 DRAFT_CHANGED` kèm bản đang giữ. Chỉ `canvas.note@1` và `canvas.form@1` (`400 DRAFT_UNSUPPORTED`). Bản nháp của form có thể ghi `awaitingApproval`, là lần phê duyệt mà các giá trị đã gửi đang chờ; khi việc đó đã chạy, lần đọc kế tiếp sẽ bỏ bản nháp. **Chỉ người dùng** |
 | PUT | `/conversations/{id}/pins/{pinId}/refresh-policy` | `{ refreshPolicy: "on-open" \| "bounded-interval" }` — quyền thường trực người dùng cấp để một view đã ghim được cập nhật, và thu lại quyền đó. **Chỉ người dùng** |
-| PUT | `/conversations/{id}/pins/{pinId}/display-mode` | `{ displayMode: "compact" \| "expanded" }` — mở một view đã ghim, hoặc đưa nó về kệ ghim. Pin và quyền cập nhật vẫn giữ nguyên |
+| PUT | `/conversations/{id}/pins/{pinId}/display-mode` | `{ displayMode: "compact" \| "expanded" }` — mở một view đã ghim, hoặc đưa nó về kệ ghim. Pin và quyền cập nhật vẫn giữ nguyên; node nhớ pin được mở từ kệ và đánh dấu `fromShelf` trong timeline |
 | POST | `/conversations/{id}/pins/{pinId}/refresh` | – `{ allowed, nextInMs? }`: view đã ghim có được tự đọc lại lúc này không, tối đa 15 phút một lần cho mỗi pin; không có quyền thì `{ allowed: false }`. **Chỉ người dùng** |
 
 **Trên bề mặt máy, năm route ghi đi qua chính sách thực thi.** Tạo, ghi chunk, chốt, đính kèm và bỏ tệp là việc của

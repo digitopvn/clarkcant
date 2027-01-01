@@ -93,9 +93,30 @@ describe("a pinned view's display mode", () => {
     expect((await set("compact")).status).toBe(200);
     expect(stored().mode).toBe("compact");
     expect((await set("expanded")).status).toBe(200);
-    expect(stored().mode).toBe("expanded");
+    expect(stored().mode).toBe("shelf-open");
     expect((await set("huge")).status).toBe(400);
     expect((await set("compact", "pin_missing")).status).toBe(404);
+  });
+
+  it("remembers on the node that a view was opened from the shelf, across a restart, with its refresh grant", async () => {
+    const pinId = await pinSomething();
+    const set = (displayMode: string) => call("PUT", `/pins/${pinId}/display-mode`, { displayMode });
+    const listed = async () => ((await call("GET", "/timeline")).body as { pins: Record<string, unknown>[] }).pins[0];
+    // Made already expanded, so it exists only for its view.
+    expect(await listed()).not.toHaveProperty("fromShelf");
+    await set("expanded");
+    expect(await listed()).not.toHaveProperty("fromShelf");
+
+    await setPolicy(pinId, "bounded-interval");
+    await set("compact");
+    await set("expanded");
+    await set("expanded");
+    services.runtime.close();
+    boot();
+    expect(await listed()).toMatchObject({ pinId, displayMode: "expanded", fromShelf: true, refreshPolicy: "bounded-interval" });
+    await set("compact");
+    expect(await listed()).toMatchObject({ pinId, displayMode: "compact", refreshPolicy: "bounded-interval" });
+    expect(await listed()).not.toHaveProperty("fromShelf");
   });
 });
 

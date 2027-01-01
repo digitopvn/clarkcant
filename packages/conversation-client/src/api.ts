@@ -611,7 +611,7 @@ export interface Timeline {
   conversationId: string;
   cursor: number;
   messages: TimelineMessage[];
-  pins: { pinId: string; instanceId: string; displayMode: string; position: number; refreshPolicy: string }[];
+  pins: { pinId: string; instanceId: string; displayMode: string; position: number; refreshPolicy: string; fromShelf?: boolean }[];
   instances: TimelineInstance[];
   /** The authoritative staleness and capture identity, which the message document cannot carry. */
   snapshots: TimelineSnapshotView[];
