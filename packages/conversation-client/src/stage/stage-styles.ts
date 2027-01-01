@@ -75,6 +75,9 @@ ${S} .cc-onstage-chat kbd, ${S} .cc-onstage-kbd {
 ${S} .cc-onstage-top { position: relative; z-index: 0; flex: none; box-sizing: border-box; }
 /* The canvas covers the stage. Naming the drawer's state as well outweighs both of its layouts below. */
 ${S}[data-stage-chat][data-canvas-open] .cc-onstage-top { display: none; }
+/* The desktop's Settings window and its collapsed Orb show nothing of the stage: said again so the rules above do not. */
+${S}[data-stage-chat][data-settings-window] > :is(.cc-header, .cc-body, .cc-desktop-chrome),
+${S}[data-stage-chat]:has(> .cc-desktop-collapsed) > :not(.cc-desktop-collapsed, .cc-voice-scrim) { display: none; }
 ${S} .cc-onstage-core { display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 0; }
 ${S} .cc-onstage-orb { position: relative; flex: none; }
 ${S} .cc-onstage-orb > .cc-orb-aura { position: absolute; inset: 0; }
@@ -322,7 +325,11 @@ ${S} .cc-onstage-ref-mark {
   ${OPEN} .cc-composer-wrap { grid-row: 5; margin-top: 0; padding: 8px 12px 12px; }
   /* Above the stage's own column, which is empty while pins stand here but would still take their clicks. */
   ${OPEN} .cc-body > :is(.cc-pins, .cc-pin-expanded) { position: relative; z-index: 1; grid-column: 1; grid-row: 1 / -1; align-self: start; margin-top: 168px; }
-  ${OPEN}[data-canvas-open] .cc-body > :is(.cc-pins, .cc-pin-expanded) { margin-top: 0; }
+  /* An open view can be taller than the window, and the shell does not scroll: it scrolls in the room under the Orb. */
+  ${OPEN} .cc-body > .cc-pin-expanded { max-height: calc(100% - 168px - var(--cc-space-sm)); }
+  /* The canvas takes the stage's column, so pins and an open view stand in the drawer with the conversation. */
+  ${OPEN}[data-canvas-open] .cc-body > :is(.cc-pins, .cc-pin-expanded) { grid-column: 2; grid-row: auto; margin-top: 0; }
+  ${OPEN}[data-canvas-open] .cc-body > .cc-pin-expanded { max-height: 40dvh; padding-inline: var(--cc-space-md); }
   /* The shelf shares its cell with an open view, whose close button is in the same line: only the pins take a press. */
   ${OPEN} .cc-body > .cc-pins { pointer-events: none; }
   ${OPEN} .cc-body > .cc-pins > * { pointer-events: auto; }
