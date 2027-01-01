@@ -455,6 +455,23 @@ describe("a click on the page's own controls", () => {
     expect(unreachable.lookupFailures).toEqual([1]);
   });
 
+  it("still opens Settings and the Inbox in a desktop shell when the node cannot be asked", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      for (const kind of ["settings.open", "inbox.open"] as const) {
+        const node = slowNode(() => new Error("Failed to fetch"));
+        const opening = clickAppIntent(kind, { ...node.deps, managesWindow: true });
+        expect(node.ran).toEqual([]);
+        node.release();
+        await opening;
+        expect(node.ran).toMatchObject([{ intent: { kind } }]);
+        expect(node.lookupFailures).toEqual([]);
+      }
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("opens Settings and the Inbox on the click, without waiting for the node, and only once", async () => {
     for (const kind of ["settings.open", "inbox.open"] as const) {
       const node = slowNode(() => ({ kind: "intent", intent: { kind }, requiresConfirmation: false, readBack: "" }));
