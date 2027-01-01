@@ -13,12 +13,15 @@ import type { ResolvedColorScheme } from "@clarkcant/contracts";
 import { StageAgents } from "../agents/stage-agents.tsx";
 import type { GatewayClient } from "../api.ts";
 import { useT } from "../i18n/locale-context.tsx";
+import type { ComposerReferencesState } from "../use-composer-references.ts";
 import { OrbAura, type OrbSatellite } from "../orb-aura.tsx";
 import { Orb } from "../Orb.tsx";
 import type { ResolvedOrbProfile } from "../orb-profile.ts";
 import type { ConnectionState } from "../use-connection-status.ts";
 import { ORB_RADIUS } from "../use-hero-orb-layout.ts";
+import { holdTranscriptEnd } from "../hold-transcript-end.ts";
 import { auraState, runningSatellites } from "./orb-state.ts";
+import { ProjectPill } from "./project-pill.tsx";
 import { loadShell, showStageView, useShownShell } from "./shell-store.ts";
 import { StageLinks } from "./stage-links.tsx";
 import { showStageSlots, useStageVoice } from "./stage-presence.ts";
@@ -50,6 +53,9 @@ export interface StageShellProps {
   /** The conversation's own stop: the reply being written and the actions running in this conversation. */
   onStop: () => void;
   composerInput: RefObject<HTMLTextAreaElement | null>;
+  /** The composer's references and the conversation, which the header's project pill reads and adds to. */
+  references: ComposerReferencesState;
+  messages: readonly { readonly blocks: readonly Record<string, unknown>[] }[];
 }
 
 export function StageShell(props: StageShellProps): ReactElement {
@@ -137,6 +143,8 @@ function useRunningWork(client: GatewayClient, refreshKey: number): readonly Orb
 
 /** Parts of the page the conversation draws, which the stage adds to or lays out around. */
 interface Targets {
+  status: Element | null;
+  context: Element | null;
   model: Element | null;
   theme: Element | null;
   chat: Element | null;
@@ -147,7 +155,7 @@ interface Targets {
   pinned: boolean;
 }
 
-const NO_TARGETS: Targets = { model: null, theme: null, chat: null, composer: null, voiceBar: null, canvasOpen: false, pinned: false };
+const NO_TARGETS: Targets = { status: null, context: null, model: null, theme: null, chat: null, composer: null, voiceBar: null, canvasOpen: false, pinned: false };
 
 function applePlatform(): boolean {
   return typeof navigator !== "undefined" && /mac|iphone|ipad|ipod/i.test(navigator.platform);
@@ -157,6 +165,8 @@ function Stage({ shell, ...props }: StageShellProps & { shell: HTMLDivElement })
   const { client, connection, listening, working, composerInput } = props;
   const t = useT();
   const [chatOpen, setChatOpen] = useState(false);
+  // The statusline is folded away on the stage until it is asked for; the drawer, being the chat, always shows it.
+  const [statusOpen, setStatusOpen] = useState(false);
   const [targets, setTargets] = useState<Targets>(NO_TARGETS);
   const satellites = useRunningWork(client, props.workKey);
   const voice = useStageVoice();
@@ -204,8 +214,13 @@ function Stage({ shell, ...props }: StageShellProps & { shell: HTMLDivElement })
     shell.dataset.stageChat = chatOpen ? "open" : "closed";
     showStageView({ active: true, chatOpen, lift });
   }, [chatOpen, lift, shell]);
+  useLayoutEffect(() => {
+    if (statusOpen) shell.dataset.stageStatus = "open";
+    else delete shell.dataset.stageStatus;
+  }, [shell, statusOpen]);
   useLayoutEffect(
     () => () => {
+      delete shell.dataset.stageStatus;
       delete shell.dataset.stageChat;
       showStageView({ active: false, chatOpen: false, lift: false });
     },
@@ -219,6 +234,8 @@ function Stage({ shell, ...props }: StageShellProps & { shell: HTMLDivElement })
   // The header's slots, the composer and the voice bar are drawn by the conversation; they are looked for after every render.
   useLayoutEffect(() => {
     const next: Targets = {
+      status: shell.querySelector('[data-stage-slot="status"]'),
+      context: shell.querySelector('[data-stage-slot="context"]'),
       model: shell.querySelector('[data-stage-slot="start"]'),
       theme: shell.querySelector('[data-stage-slot="theme"]'),
       chat: shell.querySelector('[data-stage-slot="end"]'),
@@ -234,11 +251,7 @@ function Stage({ shell, ...props }: StageShellProps & { shell: HTMLDivElement })
   useEffect(() => {
     if (chatOpen) {
       wasOpen.current = true;
-      const frame = requestAnimationFrame(() => {
-        const scroller = shell.querySelector(".cc-scroll");
-        if (scroller !== null) scroller.scrollTop = scroller.scrollHeight;
-        composerInput.current?.focus({ preventScroll: true });
-      });
+      const frame = requestAnimationFrame(() => composerInput.current?.focus({ preventScroll: true }));
       return () => cancelAnimationFrame(frame);
     }
     if (!wasOpen.current) return undefined;
@@ -248,6 +261,13 @@ function Stage({ shell, ...props }: StageShellProps & { shell: HTMLDivElement })
     target?.focus({ preventScroll: true });
     return undefined;
   }, [chatOpen, composerInput, shell]);
+
+  // The drawer opens on the newest message, also when the history arrives after it opened.
+  const written = props.messages.length > 0;
+  useEffect(() => {
+    const scroller = chatOpen && written ? shell.querySelector<HTMLElement>(".cc-scroll") : null;
+    return scroller === null ? undefined : holdTranscriptEnd(scroller);
+  }, [chatOpen, written, shell]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
@@ -363,6 +383,21 @@ function Stage({ shell, ...props }: StageShellProps & { shell: HTMLDivElement })
         </div>
       )}
 
+      {!chatOpen && targets.status !== null &&
+        createPortal(
+          <button type="button" className="cc-onstage-details" data-stage-details="true" aria-expanded={statusOpen} onClick={() => setStatusOpen((shown) => !shown)}>
+            {t("stage.details")}
+            <svg className="cc-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M7 10l5 5 5-5" />
+            </svg>
+          </button>,
+          targets.status,
+        )}
+      {targets.context !== null &&
+        createPortal(
+          <ProjectPill client={client} references={props.references} messages={props.messages} onChosen={() => composerInput.current?.focus()} />,
+          targets.context,
+        )}
       {targets.model !== null && props.model !== undefined &&
         createPortal(
           <button

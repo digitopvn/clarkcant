@@ -1045,7 +1045,8 @@ export function Conversation({
           orbProfile={orbProfile}
           resolvedTheme={resolvedTheme}
           onToggleScheme={applyThemeChoice}
-          model={modelAlias ?? activeModel?.id}
+          // Like the composer's label: no model is named while the node says one still has to be chosen.
+          model={needsModel === true ? undefined : modelAlias ?? activeModel?.id}
           onOpenModel={() => void appIntents.openSettings("ai")}
           onTalk={() => void talkFromHere(openVoice)}
           onOpenLibrary={() => appIntents.clickIntent("artifacts.open")}
@@ -1054,6 +1055,8 @@ export function Conversation({
           onManageAgents={() => void appIntents.openSettings("control")}
           onStop={stopConversation}
           composerInput={composerInput}
+          references={references}
+          messages={timeline?.messages ?? []}
         />
         <div className="cc-scroll" ref={scroller} tabIndex={-1}>
           <ConversationHeroEmptyState
@@ -1355,6 +1358,7 @@ export function Conversation({
       */}
       <SelectionToolbar
         container={scroller}
+        also=".cc-onstage-result"
         onAttach={(text) => setDraft((current) => attachedPrompt(text, current))}
         onExplain={(text) => void send(explainPrompt(text, localeState.t))}
         canBackground={conversationId !== undefined}
@@ -1372,6 +1376,7 @@ export function Conversation({
         conversationId={conversationId}
         changeKey={String(written)}
         busy={busy}
+        messages={timeline?.messages ?? []}
         // Its own sentence: the composer's draft and files stay the person's.
         send={(text) => void send(text, { references: [] })}
       />

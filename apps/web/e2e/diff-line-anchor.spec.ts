@@ -72,7 +72,9 @@ test("this line, spoken, is the line that was pointed at, said back before anyth
     await page.locator("[data-voice-end]").click();
 
     await understood.locator("[data-diff-understood-yes]").click();
-    await expect(page.getByText(`Fixture: nhận dòng 1 của account.ts: “${AFTER}”. Yêu cầu đã xác nhận: dòng này đổi mặc định thành 50`).first()).toBeVisible({ timeout: 30_000 });
+    // The sheet covers the stage, so Clark's answer is read inside it, with nothing of the stage showing around it.
+    await expect(sheet.locator("[data-diff-review-reply]")).toContainText(`Fixture: nhận dòng 1 của account.ts: “${AFTER}”. Yêu cầu đã xác nhận: dòng này đổi mặc định thành 50`, { timeout: 30_000 });
+    await expect(page.locator(".cc-onstage-top")).toBeHidden();
     await expect(sheet.locator('[data-diff-review-status="sent"]')).toBeVisible();
     await shoot(page, "sent");
 
@@ -85,7 +87,7 @@ test("this line, spoken, is the line that was pointed at, said back before anyth
     await composer(page).fill("dòng này đổi thành 60");
     await composer(page).press("Enter");
     await expect(sheet.locator("[data-diff-review-stale]")).toContainText("Mình không làm gì với bản cũ", { timeout: 30_000 });
-    await expect(page.getByText(/thuộc bản cũ/u).first()).toBeVisible();
+    await expect(sheet.locator("[data-diff-review-reply]")).toContainText("thuộc bản cũ");
     await expect(page.getByText(/Fixture: nhận dòng/u).filter({ hasText: "60" })).toHaveCount(0);
     await shoot(page, "stale");
     await sheet.locator("[data-diff-review-reload]").click();

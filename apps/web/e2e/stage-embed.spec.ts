@@ -49,8 +49,15 @@ test.afterEach(async ({ request }) => {
   await chooseLayout(request, "classic");
 });
 
-// Wide, the drawer draws the video as a card beside the Orb; narrower, it stays a row of the transcript.
-for (const [where, size] of [["a card", { width: 1280, height: 720 }], ["a transcript row", { width: 880, height: 700 }]] as const) {
+/*
+ * The stage keeps the newest thing made until a later turn makes something else. After words alone the video is still
+ * that, and a wide window's drawer draws it as a card beside the Orb. After a new card it is not, and in a narrower
+ * window it stays a row of the transcript, kept only because it is in use.
+ */
+for (const [where, size, later] of [
+  ["a card", { width: 1280, height: 720 }, MESSAGE],
+  ["a transcript row", { width: 880, height: 700 }, "đặt thẻ trạng thái"],
+] as const) {
   test(`a video used in the drawer, drawn as ${where}, keeps running when the drawer closes`, async ({ page, request }) => {
     await page.setViewportSize(size);
     let loads = 0;
@@ -67,17 +74,24 @@ for (const [where, size] of [["a card", { width: 1280, height: 720 }], ["a trans
     const iframe = page.locator("iframe[data-video-id]");
     await expect(iframe).toHaveCount(1, { timeout: 20_000 });
     // A later turn: the video is no longer the current one.
-    await say(page, MESSAGE);
-    await expect(page.locator('[data-role="user"]')).toContainText(MESSAGE, { timeout: 15_000 });
-    await expect(iframe).toHaveCount(0, { timeout: 15_000 });
+    const inCard = where === "a card";
+    await say(page, later);
+    await expect(page.locator('[data-role="user"]', { hasText: later })).toBeVisible({ timeout: 15_000 });
+    await expect(iframe).toHaveCount(inCard ? 1 : 0, { timeout: 15_000 });
+
+    // The later reply has finished: nothing is still being written when the person turns to the video.
+    await expect(page.locator("[data-stop]")).toHaveCount(0, { timeout: 15_000 });
 
     await page.locator("[data-stage-chat-toggle]").click();
     const inside = page.frameLocator("iframe[data-video-id]");
-    await inside.locator("#note").click();
+    // Clicked again if the drawer's rows were still settling and the frame moved from under the pointer.
+    await expect(async () => {
+      await inside.locator("#note").click();
+      expect(await page.evaluate(() => document.activeElement?.tagName)).toBe("IFRAME");
+    }).toPass();
     await page.keyboard.type("giữ lại");
     const boot = await inside.locator("#boot").textContent();
     const loaded = loads;
-    const inCard = where === "a card";
     await expect(page.locator("[data-stage-result] iframe[data-video-id]")).toHaveCount(inCard ? 1 : 0);
 
     const sameFrame = async (): Promise<void> => {
@@ -93,9 +107,11 @@ for (const [where, size] of [["a card", { width: 1280, height: 720 }], ["a trans
     await expect(iframe).toBeVisible();
     await page.screenshot({ path: join("/tmp/orb/shots/qa", `embed-closed-${inCard ? "card" : "row"}.png`) });
 
-    // Another turn while the drawer is closed, then the drawer again.
-    await say(page, `${MESSAGE} nữa`);
-    await expect(page.locator('[data-role="user"]', { hasText: "nữa" })).toBeVisible({ timeout: 15_000 });
+    // Another turn that makes something new while the drawer is closed, then the drawer again: what is in use stays.
+    await say(page, "đặt thẻ tiến độ");
+    await expect(page.locator('[data-role="user"]', { hasText: "tiến độ" })).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator("[data-widget-role='progress']")).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator("[data-stop]")).toHaveCount(0, { timeout: 15_000 });
     await sameFrame();
     await page.locator("[data-stage-chat-toggle]").click();
     await sameFrame();

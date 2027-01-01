@@ -1,7 +1,8 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { openVoiceScreen, STAGE_RUN, test } from "./layout-journeys.ts";
 import { closePageAfterEach } from "./close-page.ts";
 
 closePageAfterEach();
@@ -126,6 +127,7 @@ test("a microphone session carries audio both ways and records the transcript", 
   // Opened from the composer, which is where a person looks to start talking. This button used to be
   // disabled with a tooltip while the working session sat in a settings tab.
   await page.locator('[data-voice-open="true"]').click();
+  await openVoiceScreen(page);
 
   // The screen appears, and the assertion that matters is the next one: the node accepted the session
   // and capture opened. There is deliberately no assertion on the `connecting` state in between — it
@@ -178,10 +180,14 @@ test("a microphone session carries audio both ways and records the transcript", 
   const size = page.viewportSize()!;
   for (const width of [1280, 768, 390]) {
     await page.setViewportSize({ width, height: 800 });
-    const boxes = await page.locator(".cc-voice-controls .cc-voice-action-icon").evaluateAll((icons) => icons.map((icon) => icon.getBoundingClientRect()).map(({ x, y }) => ({ x, y })));
+    const boxes = await page.locator(".cc-voice-controls .cc-voice-action-icon").evaluateAll((icons) => icons.map((icon) => icon.getBoundingClientRect()).map(({ x, y, height }) => ({ x, y, middle: y + height / 2 })));
     expect(boxes, String(width)).toHaveLength(5);
-    expect(Math.max(...boxes.map(({ y }) => y)) - Math.min(...boxes.map(({ y }) => y)), String(width)).toBeLessThan(1);
-    const steps = boxes.slice(1).map(({ x }, index) => x - boxes[index]!.x);
+    // The stage's bar leads with a larger microphone beside the status and the waveform: it shares the row's middle line,
+    // and the four controls after it are the even row. The classic bar is one even row of five.
+    const line = boxes.map(({ y, middle }) => (STAGE_RUN ? middle : y));
+    expect(Math.max(...line) - Math.min(...line), String(width)).toBeLessThan(1);
+    const row = STAGE_RUN ? boxes.slice(1) : boxes;
+    const steps = row.slice(1).map(({ x }, index) => x - row[index]!.x);
     expect(Math.max(...steps) - Math.min(...steps), String(width)).toBeLessThan(1);
     await page.screenshot({ path: join(EVIDENCE, `voice-01b-small-orb-${String(width)}.png`) });
   }
@@ -260,6 +266,7 @@ test("quiet replies keep the microphone and transcript live across an explicit r
   });
 
   await open.click();
+  await openVoiceScreen(page);
   await expect(mic).toBeEnabled({ timeout: 15_000 });
   await mic.press("Space");
   await expect(mic).toHaveAttribute("data-muted", "true");
@@ -277,6 +284,7 @@ test("quiet replies keep the microphone and transcript live across an explicit r
 
   // Start quiet from the first frame, without racing a keypress against the fixture's short tone.
   await open.click();
+  await openVoiceScreen(page);
   await expect(sound).toHaveAttribute("aria-pressed", "true");
   await expect(mic).toHaveAttribute("data-muted", "false");
   await expect(voice.locator("[data-voice-transcript]")).toContainText(FIXTURE_SPOKEN, { timeout: 20_000 });

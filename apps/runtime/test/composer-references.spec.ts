@@ -503,6 +503,14 @@ describe("the picker", () => {
     expect(refsOf(folded.suggestions)).toContainEqual({ kind: "conversation", conversationId: other, label: "Dự án mới" });
   });
 
+  it("lists the projects alone when asked for them", async () => {
+    await createConversation("Dự án mới");
+    const body = (await suggest("@", "", { kind: "project" })).body as ComposerSuggestionsResponse;
+    expect(body.suggestions.map((row) => row.kind)).toEqual(["project"]);
+    expect(body.suggestions[0]?.label).toBe("clarkcant");
+    expect((await suggest("@", "", { kind: "conversation" })).status).toBe(400);
+  });
+
   it("names a conversation the clients left untitled by what was said first, and keeps projects in view", async () => {
     // What every client calls a conversation it opens: as a label it names none of them.
     for (let index = 0; index < 10; index += 1) {

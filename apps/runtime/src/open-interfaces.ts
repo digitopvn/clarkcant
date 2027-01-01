@@ -398,12 +398,14 @@ export function openApiDocument(): Record<string, unknown> {
           summary: "What the composer offers after / or @",
           description:
             "Read-only and local: skills after /; projects, services, titled conversations and background work after @; " +
-            "one directory of a project after @<project>/. At most 8 rows, ranked exact, then prefix, then substring. " +
+            "one directory of a project after @<project>/. At most 8 rows, ranked exact, then prefix, then substring; " +
+            "kind=project lists the projects alone, at most 20. " +
             "A row that cannot be chosen says why in disabledReason. No row carries an absolute path.",
           parameters: [
             { name: "trigger", in: "query", required: true, schema: { type: "string", enum: ["/", "@"] } },
             { name: "q", in: "query", required: false, schema: { type: "string", maxLength: 200 } },
             { name: "conversationId", in: "query", required: false, schema: { type: "string" } },
+            { name: "kind", in: "query", required: false, schema: { type: "string", enum: ["project"] } },
           ],
           responses: { "200": ok("{ trigger, query, suggestions: [{ key, trigger, kind, label, note?, disabledReason?, ref }] }"), ...refusals },
         },

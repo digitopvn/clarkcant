@@ -1,7 +1,9 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+
+import { modelName, test } from "./layout-journeys.ts";
 
 /**
  * The empty state.
@@ -168,14 +170,14 @@ test.describe("the first run on a node that has been told nothing", () => {
     const card = page.locator("[data-needs-model='true']");
     await expect(card).toBeVisible({ timeout: 20_000 });
     // A label naming the model in use would contradict the card right above it.
-    await expect(page.locator("[data-model-label]")).toHaveCount(0);
+    await expect(modelName(page)).toHaveCount(0);
 
     await card.locator("[data-open-model-settings='true']").click();
     await expect(page.locator("#cc-tab-ai")).toBeVisible();
     model = true;
     await page.keyboard.press("Escape");
     await expect(card).toHaveCount(0);
-    await expect(page.locator("[data-model-label]")).toBeVisible();
+    await expect(modelName(page)).toBeVisible();
   });
 
   test.describe("under a finger", () => {

@@ -8,6 +8,7 @@ import {
   type QuestionOption,
   askUserQuestionSchema,
   answerNote,
+  answerSaid,
   isWaiting,
   normalizeAnswer,
   voicePromptFor,
@@ -272,7 +273,7 @@ interface FolderAnswer {
 }
 
 export type AnswerQuestionResult =
-  | { ok: true; note: string; blocks: MessageBlock[]; folder?: FolderAnswer }
+  | { ok: true; note: string; said: string; blocks: MessageBlock[]; folder?: FolderAnswer }
   | { ok: false; code: "QUESTION_NOT_FOUND" | "QUESTION_CLOSED" | "INVALID_ANSWER"; message: string };
 
 function folderPath(value: string): boolean {
@@ -331,6 +332,7 @@ export function answerQuestion(
   const note = folder
     ? deps.language?.() === "en" ? "I selected a folder." : "Mình đã chọn thư mục."
     : answerNote(interaction, answer);
+  const said = folder ? note : answerSaid(interaction, answer);
   const blocks: MessageBlock[] = [
     {
       type: "tool-activity",
@@ -356,7 +358,7 @@ export function answerQuestion(
   // waiting; the message a person sees is the turn the caller starts from this note, and writing it here as
   // well would put the same sentence in the transcript twice.
   deps.append({ at, blocks });
-  return { ok: true, note, blocks, ...(folder && { folder }) };
+  return { ok: true, note, said, blocks, ...(folder && { folder }) };
 }
 
 /**

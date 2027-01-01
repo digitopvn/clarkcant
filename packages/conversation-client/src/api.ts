@@ -1560,9 +1560,12 @@ export class GatewayClient {
     trigger: ComposerTrigger;
     query: string;
     conversationId?: string | undefined;
+    /** Lists the projects alone, after `@`. */
+    kind?: "project";
   }): Promise<ComposerSuggestionsResponse> {
     const params = new URLSearchParams({ trigger: input.trigger, q: input.query });
     if (input.conversationId !== undefined) params.set("conversationId", input.conversationId);
+    if (input.kind !== undefined) params.set("kind", input.kind);
     const body = await this.#call<unknown>("GET", `/composer/suggestions?${params.toString()}`);
     // The answer's own top level binds nothing and is read tolerantly; each row stays strict, since its reference is
     // sent back as it is. What the top level left out is not said: the picker has no line for it.

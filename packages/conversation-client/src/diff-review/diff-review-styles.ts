@@ -45,6 +45,8 @@ button.cc-diff-line:focus-visible { outline: 2px solid var(--cc-focus); outline-
 .cc-diff-review-foot p { margin: 0; overflow-wrap: anywhere; }
 .cc-diff-review-foot p + p, .cc-diff-review-foot .cc-card-actions { margin-top: var(--cc-space-xs); }
 .cc-diff-review-muted { color: var(--cc-text-muted); }
+.cc-diff-review-reply { flex: none; max-height: 30%; overflow: auto; padding: var(--cc-space-xs) var(--cc-space-md); border-top: 1px solid var(--cc-line); }
+.cc-diff-review-reply p { margin: 0; overflow-wrap: anywhere; }
 .cc-diff-review-understood { font-weight: 600; color: var(--cc-accent); text-transform: uppercase; letter-spacing: 0.06em; font-size: var(--cc-text-meta); }
 @media (pointer: coarse) { button.cc-diff-line, .cc-diff-review .cc-action { min-height: 44px; } }
 @media (max-width: 760px) { .cc-diff-review { inset-inline: 0; top: 56px; border-radius: var(--cc-radius-card) var(--cc-radius-card) 0 0; } }
