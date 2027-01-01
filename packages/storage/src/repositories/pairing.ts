@@ -122,6 +122,21 @@ export function claimPairInvite(db: Database, inviteId: string, claimedBy: strin
   return Number(result.changes) > 0;
 }
 
+/**
+ * The invitation the pairing between two nodes was last introduced by, whichever of the two made it. The node that made
+ * it and the node that used it both keep a row, so each can name that introduction to the other.
+ */
+export function latestInviteBetween(db: Database, self: string, peer: string): { inviteId: string; expiresAt: Instant } | undefined {
+  const row = oneRow<{ invite_id: string; expires_at: string }>(
+    db,
+    `SELECT invite_id, expires_at FROM pair_invites
+      WHERE (issuer_node_id = ? AND claimed_by = ?) OR (issuer_node_id = ? AND claimed_by = ?)
+      ORDER BY claimed_at DESC, rowid DESC LIMIT 1`,
+    self, peer, peer, self,
+  );
+  return row === undefined ? undefined : { inviteId: row.invite_id, expiresAt: row.expires_at as Instant };
+}
+
 export function upsertPeer(db: Database, peer: PeerRecord): void {
   db.prepare(
     `INSERT INTO peers (peer_node_id, endpoint, public_key, fingerprint, token_hash, paired_at, trusted_at, revoked_at, comparison)

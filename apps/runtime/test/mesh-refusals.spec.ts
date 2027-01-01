@@ -366,9 +366,9 @@ describe("a machine whose pairing was ended", { timeout: 60_000 }, () => {
 
   it("tells nothing to one that was turned down before it was confirmed, whatever name it came under", async () => {
     const { home, gpu } = await twoMachines(nodes);
-    const heard: (string | undefined)[] = [];
+    const heard: string[] = [];
     const stranger = createServer((request, response) => {
-      heard.push(request.headers.authorization);
+      if (request.headers.authorization !== undefined) heard.push(request.headers.authorization);
       response.end("{}");
     });
     servers.push(stranger);
@@ -386,6 +386,37 @@ describe("a machine whose pairing was ended", { timeout: 60_000 }, () => {
     // Not the token that still opens the real one.
     expect(heard).toEqual([]);
     expect((await call(gpu, "/peers/ended", { token: tokenFor(home, gpu) })).status).toBe(200);
+  });
+
+  it("tells the other machine when a pairing is ended before both have confirmed it", async () => {
+    for (const confirmed of [[], ["issuer"], ["claimant"]] as const) {
+      for (const ends of ["issuer", "claimant"] as const) {
+        const issuer = await nodes.start("Máy bàn");
+        const claimant = await nodes.start("Máy GPU");
+        const made = await call(issuer, "/peers/invites", { body: { endpoint: issuer.base }, token: issuer.token });
+        const joined = await call(claimant, "/peers/join", { body: { code: made.body["code"], endpoint: claimant.base }, token: claimant.token });
+        expect(joined.status, JSON.stringify(joined.body)).toBeLessThan(300);
+        const side = { issuer, claimant };
+        const other = { issuer: claimant, claimant: issuer };
+        for (const who of confirmed) {
+          const nodeId = identityOf(other[who]).nodeId;
+          const comparison = getPeer(side[who].services.runtime.db, nodeId)?.comparison;
+          expect((await call(side[who], `/peers/${nodeId}/confirm`, { body: { comparison }, token: side[who].token })).status).toBe(200);
+        }
+        await endOn(side[ends], other[ends]);
+        await waitUntil(
+          () => getPeer(other[ends].services.runtime.db, identityOf(side[ends]).nodeId)?.revokedAt !== null,
+          `the other machine to hear that the ${ends} ended it (confirmed: ${confirmed.join() || "neither"})`,
+        );
+      }
+    }
+  });
+
+  it("is not taken back by an invitation that is not the one the pairing came from", async () => {
+    const { home, gpu } = await twoMachines(nodes);
+    const answered = await call(gpu, "/peers/withdrawn", { body: { nodeId: identityOf(home).nodeId, inviteId: "inv_guessed" } });
+    expect(answered.body).toEqual({ ended: false });
+    expect(pairedWith(gpu, home)).toBe(true);
   });
 
   it("tells the other machine's owner every time a pairing between the two ends", async () => {

@@ -6,7 +6,7 @@ import {
   nodeIdSchema,
   readPeerFeatures,
 } from "@clarkcant/contracts";
-import { type Database, type PeerRecord, livePeerAllowance } from "@clarkcant/storage";
+import { type Database, type PeerRecord, claimPairInvite, createPairInvite, livePeerAllowance } from "@clarkcant/storage";
 
 import { type Exposure, isLoopbackName, pageAddress } from "./exposure.ts";
 import { fingerprintOf } from "./node.ts";
@@ -131,6 +131,9 @@ export async function joinWithCode(
       }),
     }),
   });
+  // Kept so that ending this before it is confirmed can name the introduction to the other machine.
+  createPairInvite(deps.db, { ...invite, createdAt: deps.now() });
+  claimPairInvite(deps.db, invite.inviteId, deps.identity.nodeId, deps.now());
   // Read back, so what is shown went through the same cleaning as everything a peer says of itself.
   const peer = findPeer(deps, invite.issuerNodeId);
   return peer === undefined ? refuse("REFUSED", "the pairing could not be written down here") : { ok: true, peer };

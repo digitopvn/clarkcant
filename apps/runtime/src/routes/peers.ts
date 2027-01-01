@@ -32,6 +32,8 @@ import {
   confirmPeer,
   createInvite,
   peer as findPeer,
+  peerEndingPairing,
+  peerWithdrawingPairing,
   peers as listPeers,
   outboundPeerToken,
   recordAcceptedClaim,
@@ -448,9 +450,19 @@ export function handlePeerUplinkRoutes(input: PeerUplinkDeps): GatewayResponse |
 
   if (request.method === "POST" && request.path === "/peers/ended") {
     // The peer ended the pairing on its side. Only the one the token names, and there is nothing in it to read.
-    const peer = authenticatePeer(pairing, bearer(request.headers));
-    if (peer === undefined) return fail(401, "UNAUTHENTICATED", "a confirmed peer token is required to end a pairing with this node");
+    const peer = peerEndingPairing(pairing, bearer(request.headers));
+    if (peer === undefined) return fail(401, "UNAUTHENTICATED", "a peer token is required to end a pairing with this node");
     return json(200, { ended: input.onPairingEnded(peer.peerNodeId) });
+  }
+
+  if (request.method === "POST" && request.path === "/peers/withdrawn") {
+    // The peer ended a pairing it never confirmed, so it was never given a reason to send a token.
+    const parsed = readJson(request);
+    if (!parsed.ok) return parsed.response;
+    const { nodeId, inviteId } = parsed.value;
+    const peer = typeof nodeId === "string" && typeof inviteId === "string" ? peerWithdrawingPairing(pairing, { nodeId, inviteId }) : undefined;
+    // One answer for every refusal, so it says nothing about which machines or invitations this node knows.
+    return json(200, { ended: peer === undefined ? false : input.onPairingEnded(peer.peerNodeId) });
   }
 
   if (request.method === "POST" && request.path === "/peers/messages") {

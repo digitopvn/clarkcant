@@ -63,6 +63,14 @@ describe("the person's other computers", () => {
     expect(html).not.toMatch(/match/u);
   });
 
+  it("drop what was said about one once it is no longer paired", () => {
+    const outcome = { tone: "done", key: "machines.confirmed", name: "Studio", about: "node_01hidden" } as const;
+    expect(draw({ outcome, peers: [machine({})] })).toContain("Studio is trusted");
+    const gone = draw({ outcome, peers: [machine({ revokedAt: "2026-09-16T11:00:00.000Z" })] });
+    expect(gone).toContain("data-machines-none");
+    expect(gone).not.toContain("Studio");
+  });
+
   it.each(["vi", "en"] as const)("come with a warning when what they send can be read on the network, in %s", (locale) => {
     const html = draw({ endpoint: "http://10.0.0.5:8765", peers: [machine({})] }, locale);
     expect(html.match(/data-machine-plain/gu)).toHaveLength(2);

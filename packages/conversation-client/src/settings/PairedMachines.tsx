@@ -28,6 +28,8 @@ export interface MachinesOutcome {
   tone: "done" | "failed";
   key: MessageKey;
   name?: string;
+  /** The computer the sentence is about while it stays paired: once it is gone, the sentence no longer holds. */
+  about?: string;
   /** What became of the work that computer had handed over, when what it may do here changed. */
   work?: Pick<PeerAllowanceAnswer, "stopped" | "going">;
 }
@@ -165,14 +167,14 @@ export function PairedMachines({ client }: { client: GatewayClient }): ReactElem
         onJoin={(given, address) =>
           void act(async () => {
             const machine = await client.joinWithPairingCode(given, address);
-            return { tone: "done", key: "machines.joined", name: machineName(machine) };
+            return { tone: "done", key: "machines.joined", name: machineName(machine), about: machine.nodeId };
           })
         }
         onConfirm={(machine) =>
           void act(async () => {
             await client.trustMachine(machine);
             setCode(undefined);
-            return { tone: "done", key: "machines.confirmed", name: machineName(machine) };
+            return { tone: "done", key: "machines.confirmed", name: machineName(machine), about: machine.nodeId };
           })
         }
         onEnd={(machine) =>
@@ -196,21 +198,21 @@ export function PairedMachines({ client }: { client: GatewayClient }): ReactElem
           act(async () => {
             const work = await client.allowMachine(machine, { places });
             setWithdrawn(undefined);
-            return { tone: "done", key: "machines.allowed", name: machineName(machine), work };
+            return { tone: "done", key: "machines.allowed", name: machineName(machine), about: machine.nodeId, work };
           })
         }
         onAgain={(machine) =>
           void act(async () => {
             const work = await client.allowMachine(machine, { restore: true });
             setWithdrawn(undefined);
-            return { tone: "done", key: "machines.allowed", name: machineName(machine), work };
+            return { tone: "done", key: "machines.allowed", name: machineName(machine), about: machine.nodeId, work };
           })
         }
         onWithdraw={(machine) =>
           void act(async () => {
             const work = await client.withdrawMachine(machine);
             setWithdrawn(machine.nodeId);
-            return { tone: "done", key: "machines.withdrawn", name: machineName(machine), work };
+            return { tone: "done", key: "machines.withdrawn", name: machineName(machine), about: machine.nodeId, work };
           })
         }
       />
@@ -240,6 +242,8 @@ export function PairedMachinesView({
   const plain = (endpoint: string | undefined): ReactElement | null => endpoint === undefined || !isPlainAddress(endpoint) ? null : (
     <p className="cc-panel-note" data-machine-plain="true">{fillMessage(t("machines.plain"), { address: endpoint })}</p>
   );
+  // The other computer can end a pairing at any time, and what was said about it goes with it.
+  const said = outcome?.about !== undefined && !machines.some((machine) => machine.nodeId === outcome.about) ? undefined : outcome;
   // With an older version on the other side, fingerprints are all there is to look at.
   const byFingerprint = machines.some((machine) => machine.trustedAt === null && machine.comparison === null);
   return (
@@ -354,11 +358,11 @@ export function PairedMachinesView({
           <button type="submit" className="cc-action" data-machine-join="true" aria-disabled={busy || given.trim() === ""}>{t("machines.join")}</button>
         </div>
       </form>
-      <p className="cc-panel-note" role="status" data-machines-outcome={outcome?.tone} data-tone={outcome?.tone === "failed" ? "error" : undefined}>
-        {outcome === undefined ? "" : [
-          fillMessage(t(outcome.key), { name: outcome.name ?? "" }),
-          ...(outcome.work === undefined || outcome.work.stopped === 0 ? [] : [fillMessage(t("machines.workStopped"), { count: outcome.work.stopped })]),
-          ...(outcome.work === undefined || outcome.work.going === 0 ? [] : [fillMessage(t("machines.workGoing"), { count: outcome.work.going })]),
+      <p className="cc-panel-note" role="status" data-machines-outcome={said?.tone} data-tone={said?.tone === "failed" ? "error" : undefined}>
+        {said === undefined ? "" : [
+          fillMessage(t(said.key), { name: said.name ?? "" }),
+          ...(said.work === undefined || said.work.stopped === 0 ? [] : [fillMessage(t("machines.workStopped"), { count: said.work.stopped })]),
+          ...(said.work === undefined || said.work.going === 0 ? [] : [fillMessage(t("machines.workGoing"), { count: said.work.going })]),
         ].join(" ")}
       </p>
     </>

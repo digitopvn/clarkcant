@@ -11,6 +11,7 @@ import {
   findPeerByTokenHash,
   getPairInvite,
   getPeer,
+  latestInviteBetween,
   listPeers as listPeerRows,
   upsertPeer,
 } from "@clarkcant/storage";
@@ -229,6 +230,32 @@ export function authenticatePeer(deps: Pick<PairingDeps, "db">, presented: strin
   const peer = findPeerByTokenHash(deps.db, peerTokenHash(presented));
   if (peer === undefined || peer.revokedAt !== null || peer.trustedAt === null) return undefined;
   return peer;
+}
+
+/**
+ * The peer that may say the pairing ended: a confirmed one, or one still waiting here whose owner-side confirmation has
+ * not happened yet. Ending is all it opens, so a waiting machine can take its own request back.
+ */
+export function peerEndingPairing(deps: Pick<PairingDeps, "db">, presented: string | undefined): PeerRecord | undefined {
+  if (presented === undefined || presented === "") return undefined;
+  const peer = findPeerByTokenHash(deps.db, peerTokenHash(presented));
+  return peer === undefined || peer.revokedAt !== null ? undefined : peer;
+}
+
+/**
+ * The peer that takes a pairing back by naming the invitation it was introduced by. For a machine that ends it before
+ * confirming, which must not be handed this node's token. Naming an invitation ends a pairing and nothing else: a
+ * waiting one at any time, a confirmed one only while the invitation has not run out, and never a later pairing.
+ */
+export function peerWithdrawingPairing(
+  deps: Pick<PairingDeps, "db" | "identity" | "now">,
+  input: { nodeId: string; inviteId: string },
+): PeerRecord | undefined {
+  const peer = getPeer(deps.db, input.nodeId);
+  if (peer === undefined || peer.revokedAt !== null) return undefined;
+  const invite = latestInviteBetween(deps.db, deps.identity.nodeId, peer.peerNodeId);
+  if (invite === undefined || invite.inviteId !== input.inviteId) return undefined;
+  return peer.trustedAt === null || Date.parse(deps.now()) < Date.parse(invite.expiresAt) ? peer : undefined;
 }
 
 /** Trust a peer. A person's decision, and the only thing that makes envelopes acceptable. */
