@@ -498,6 +498,8 @@ export const inboxNotificationsPreferenceSchema = z.strictObject({
     start: timeOfDaySchema,
     end: timeOfDaySchema,
   }),
+  /** Say aloud that a background result arrived. Off until the person turns it on: nothing speaks unasked. */
+  spoken: z.boolean().default(false),
 });
 export type InboxNotificationsPreference = z.infer<typeof inboxNotificationsPreferenceSchema>;
 
@@ -512,6 +514,7 @@ export const DEFAULT_INBOX_NOTIFICATIONS_PREFERENCE: InboxNotificationsPreferenc
   os: true,
   web: false,
   quietHours: { enabled: false, start: "22:00", end: "07:00" },
+  spoken: false,
 };
 
 /**
@@ -554,6 +557,7 @@ export function parseInboxNotificationsPreference(value: unknown): InboxNotifica
       start: start.success ? start.data : defaults.quietHours.start,
       end: end.success ? end.data : defaults.quietHours.end,
     },
+    spoken: typeof source.spoken === "boolean" ? source.spoken : defaults.spoken,
   };
 }
 

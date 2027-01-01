@@ -139,6 +139,7 @@ describe("parseInboxNotificationsPreference merges a partial stored value over t
       os: false,
       web: true,
       quietHours: { enabled: true, start: "23:00", end: "06:30" },
+      spoken: false,
     });
   });
 
@@ -154,6 +155,7 @@ describe("parseInboxNotificationsPreference merges a partial stored value over t
       os: true,
       web: false,
       quietHours: { enabled: true, start: "22:00", end: "06:30" },
+      spoken: false,
     });
   });
 });

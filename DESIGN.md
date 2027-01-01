@@ -853,7 +853,9 @@ Shipped:
   background results, updates) plus quiet hours, saved immediately without a Save button; no toggle appears before its
   saved value has finished loading. The "other devices" group appears but is disabled with the reason "no device paired
   yet" until a node pairing exists. A waiting item about to expire (≤ 1 minute left) is nudged exactly once, with a
-  title clearly stating under 1 minute remains.
+  title clearly stating under 1 minute remains. A **spoken cue** is a separate switch, off by default: one fixed
+  sentence in a voice on that computer saying there is news in the inbox, never its content, on one screen, held while
+  the person is talking and said once when they stop.
 - **An approval or question that expires unanswered is reported, not silently dropped from the list.** A periodic scan
   on the node writes exactly one notification per expired item, pointing back to its own conversation; a package
   permission approval (which belongs to no conversation) has nothing to point back to, so it isn't reported through

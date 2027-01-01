@@ -276,3 +276,23 @@ describe("a notice that waited for another screen", () => {
     expect(told.map(({ id }) => id)).toEqual(["notice:unread", waitingKey(open)]);
   });
 });
+
+describe("the spoken cue's candidates", () => {
+  const speaking: InboxNotificationsPreference = { ...DEFAULT_INBOX_NOTIFICATIONS_PREFERENCE, spoken: true };
+
+  it("are only new background results, in front or not, and none until the person turns speaking on", () => {
+    const notices = [notice("done"), notice("upd", { category: "update" }), notice("seen", { readAt: NOW })];
+    const decided = decideInboxNotifications(baseInput({ preference: speaking, notices, waiting: [commandApproval("a")], documentHidden: false }));
+    expect(decided.cues).toEqual([{ id: "notice:done", reason: "new" }]);
+    expect(decided.candidates).toEqual([]);
+    expect(decideInboxNotifications(baseInput({ notices })).cues).toEqual([]);
+    expect(decideInboxNotifications(baseInput({ preference: speaking, notices, knownIds: new Set(["notice:done"]) })).cues).toEqual([]);
+  });
+
+  it("keep quiet hours and the group switch", () => {
+    const quiet = { ...speaking, quietHours: { enabled: true, start: "11:00", end: "13:00" } };
+    expect(decideInboxNotifications(baseInput({ preference: quiet, notices: [notice("done")] })).cues).toEqual([]);
+    const off = { ...speaking, groups: { ...speaking.groups, backgroundResults: false } };
+    expect(decideInboxNotifications(baseInput({ preference: off, notices: [notice("done")] })).cues).toEqual([]);
+  });
+});
