@@ -26,6 +26,10 @@ export interface Screens {
   stayThere: () => void;
   /** Those of the notices that arrived that are this screen's to show. */
   tells: ScreenLink["tells"];
+  /** The person is at this screen now: it is in front and was touched lately, or they are talking to it. */
+  attended: () => boolean;
+  /** Another screen has the voice conversation now. */
+  otherTalks: () => Promise<boolean>;
 }
 
 /** This page among the person's other screens (`workspace/handoff.ts`), for as long as it is open. */
@@ -136,5 +140,11 @@ export function useScreens(input: {
     link.dismissMoved();
   }, [link]);
 
-  return { movedTo, asking: asking?.there, taking, talk, goOnHere, stayThere, tells: link.tells };
+  const attended = useCallback(
+    (): boolean => document.visibilityState === "visible" && document.hasFocus() && (latest.current.voice || Date.now() - used.current < USED_MS),
+    [],
+  );
+  const otherTalks = useCallback(async (): Promise<boolean> => (await link.talkingElsewhere()) !== undefined, [link]);
+
+  return { movedTo, asking: asking?.there, taking, talk, goOnHere, stayThere, tells: link.tells, attended, otherTalks };
 }

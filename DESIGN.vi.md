@@ -30,7 +30,7 @@ AI phải làm ClarkCant đơn giản hơn theo thời gian, không phải phứ
 
 ### 1.1 Luôn có thể tiếp cận công việc
 
-- Khi đóng chat, dùng Orb hoặc điều khiển trực tiếp để gọi lại phiên cũ, việc đang chạy, đăng nhập, lựa chọn mô hình và mức suy luận, cài đặt hoặc chẩn đoán. Giữ thanh tiêu đề của chat, yêu cầu bằng ngôn ngữ tự nhiên và các lệnh như `/sessions`, `/settings <tab>`.
+- Khi đóng chat, dùng Orb hoặc điều khiển trực tiếp để gọi lại phiên cũ, việc đang chạy, đăng nhập, lựa chọn mô hình và mức suy luận, cài đặt hoặc chẩn đoán. Giữ thanh tiêu đề của chat, yêu cầu bằng ngôn ngữ tự nhiên và các lệnh như `/sessions`, `/settings <tab>`. Danh sách việc đang chạy ở thanh tiêu đề cho việc chạy nền của chính Clark cùng nút Dừng như các danh sách việc khác, và mở cuộc trò chuyện đã nhờ việc đó khi đó là cuộc trò chuyện khác.
 - Hiển thị kết quả ngay nơi người dùng làm việc. Khung trên vùng làm việc, mục ghim, cửa sổ tách rời và tin nhắn chat có thể cùng tham chiếu một widget. Đổi chế độ xem vẫn giữ bản nháp và lựa chọn. Đóng khung không hủy tác vụ.
 - Cho phép mô tả công cụ mới, kết hợp các nguồn đã cấp quyền, sửa từng phần, lưu và biến tấu với dữ liệu khác. Ví dụ, nhóm khảo sát có thể ghép bản đồ với ghi chú kiểm tra, sửa bộ lọc rồi dùng lại ở địa điểm khác. Thử những cách kết hợp mới với cả lập trình viên lẫn người dùng phổ thông.
 - Cài đặt và kho ứng dụng là giao diện phụ. Khi đóng, trả người dùng về đúng vị trí và tiêu điểm cũ. Tránh thanh điều hướng cố định, bộ chọn phiên và bảng điều khiển song song.
@@ -840,7 +840,9 @@ phải một nơi điều hướng thứ hai. Mỗi mục trỏ về hội tho�
   khi hệ điều hành nhận lại một thông báo. Tuỳ chọn theo nhóm (việc chờ duyệt, kết quả việc nền, cập nhật) và
   giờ yên lặng, lưu ngay không cần nút Save; không có công tắc nào hiện trước khi giá trị đã lưu được đọc xong.
   Nhóm "thiết bị khác" hiện nhưng bị tắt kèm lý do "chưa có thiết bị nào được ghép nối" cho tới khi có ghép nối
-  node. Một việc chờ sắp hết hạn (còn ≤ 1 phút) được nhắc đúng một lần, với tiêu đề nói rõ còn dưới 1 phút.
+  node. Một việc chờ sắp hết hạn (còn ≤ 1 phút) được nhắc đúng một lần, với tiêu đề nói rõ còn dưới 1 phút. **Câu báo
+  bằng giọng nói** là một công tắc riêng, mặc định tắt: một câu cố định bằng giọng có sẵn trên máy, nói rằng hộp thư có
+  tin mới, không đọc nội dung, chỉ ở một màn hình, đợi khi người dùng đang nói và nói một lần khi họ dừng.
 - **Approval hoặc câu hỏi hết hạn mà không ai trả lời được báo, không im lặng rơi khỏi danh sách.** Một quét định kỳ
   ở node ghi đúng một thông báo mỗi việc hết hạn, trỏ về đúng hội thoại của nó; approval xin quyền gói (không thuộc
   hội thoại nào) không có gì để trỏ về nên không được báo theo đường này.

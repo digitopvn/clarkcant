@@ -156,6 +156,11 @@ export interface DecideInboxNotificationsInput {
 
 export interface DecideInboxNotificationsOutput {
   candidates: InboxNotifyCandidate[];
+  /**
+   * New background results worth saying aloud, whether or not the page is in front: ids only, since what is said never
+   * carries what the result is. Empty unless the person turned speaking on.
+   */
+  cues: Pick<InboxNotifyCandidate, "id" | "reason">[];
   /** Every id present this poll, notices and waiting items alike — the caller's next `knownIds`. */
   seenIds: Set<string>;
   /** This poll's near-expiry reminders, already pruned to ids still present — the caller's next value, whole. */
@@ -174,6 +179,7 @@ export function decideInboxNotifications(input: DecideInboxNotificationsInput): 
   const { preference, notices, waiting, knownIds, t } = input;
   const seenIds = new Set<string>();
   const candidates: InboxNotifyCandidate[] = [];
+  const cues: Pick<InboxNotifyCandidate, "id" | "reason">[] = [];
 
   const presentWaitingKeys = new Set(waiting.map(waitingKey));
   const remindedNearExpiryIds = new Set([...input.remindedNearExpiryIds].filter((id) => presentWaitingKeys.has(id)));
@@ -194,9 +200,11 @@ export function decideInboxNotifications(input: DecideInboxNotificationsInput): 
     // Already read by the time this poll first sees it: a kind the person asked not to hear about (the node writes
     // those read), a dismissal brought back, or one read on another surface. Telling them about it again would be
     // the interruption they already had or already turned down. A snoozed notice comes back unread, so it does notify.
-    if (knownIds.has(id) || !mayNotify || notice.readAt !== undefined) continue;
+    if (knownIds.has(id) || notice.readAt !== undefined) continue;
     const group = groupForNotice(notice);
     if (!preference.groups[group]) continue;
+    if (preference.spoken && !quiet && group === "backgroundResults") cues.push({ id, reason: "new" });
+    if (!mayNotify) continue;
     candidates.push({
       id,
       group,
@@ -228,14 +236,14 @@ export function decideInboxNotifications(input: DecideInboxNotificationsInput): 
     if (nearExpiry) remindedNearExpiryIds.add(id);
   }
 
-  return { candidates, seenIds, remindedNearExpiryIds };
+  return { candidates, cues, seenIds, remindedNearExpiryIds };
 }
 
 /** One notification as every screen names it. The reminder about a thing is not the news of it. */
 export const notificationName = ({ reason, id }: Pick<InboxNotifyCandidate, "reason" | "id">): string => `${reason}:${id}`;
 
 /** Those of `candidates` that still wait for the person: not answered, read or put away on another screen meanwhile. */
-export function stillToTell(candidates: readonly InboxNotifyCandidate[], inbox: { notices: readonly Notice[]; waiting: readonly WaitingItem[] }): InboxNotifyCandidate[] {
+export function stillToTell<T extends Pick<InboxNotifyCandidate, "id">>(candidates: readonly T[], inbox: { notices: readonly Notice[]; waiting: readonly WaitingItem[] }): T[] {
   const open = new Set([
     ...inbox.waiting.map(waitingKey),
     ...inbox.notices.filter(({ readAt }) => readAt === undefined).map(({ noticeId }) => `notice:${noticeId}`),

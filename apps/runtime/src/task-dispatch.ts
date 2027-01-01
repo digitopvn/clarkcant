@@ -85,7 +85,9 @@ import { GITHUB_TOKEN_SECRET_NAME } from "@clarkcant/signal-sources";
 
 import { commandEnvironment } from "./child-env.ts";
 import { coreImprovementCommandRefusal, evidenceOf, PR_BODY_FILE } from "./core-improvement.ts";
-import { type RunGh, checkPullRequest, pullRequestNews, pullRequestText, runGh } from "./core-improvement-pull-request.ts";
+import {
+  type PullRequestCheck, type RunGh, checkedSteps, checkPullRequest, claimsText, pullRequestNews, pullRequestText, runGh,
+} from "./core-improvement-pull-request.ts";
 import {
   type PublishPayload, type RunGit, heldText, publicationDescription, publishDigest, publishPayload, reviewImprovement, sendImprovement,
 } from "./core-improvement-publish.ts";
@@ -499,6 +501,8 @@ export interface TaskDispatcher {
    * Returns the number of running tasks reached, counting each task once.
    */
   stopAll(): number;
+  /** How the host reaches GitHub for work on ClarkCant: the person's own `gh` sign-in or token. */
+  githubAccess?(): { env: Record<string, string>; gh?: RunGh; git?: RunGit };
   /** Push the reviewed commit the owner approved on its card, and open the draft pull request. */
   publishApproved(payload: PublishPayload): Promise<MessageBlock[]>;
   /** The owner said no: written down, and the work stays where it is. */
@@ -2045,7 +2049,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
 
       journal((j) => j.taskEnded(job.taskId, outcome.outcome === "succeeded" ? "done" : "failed"));
       const outputs = edit && !verifiedCheckout ? [] : grantedOutputs(result.outputs ?? [], write);
-      const checked = improvement === undefined ? undefined : await checkedPullRequest(job.taskId, improvement);
+      const checked = improvement === undefined ? undefined : await checkedPullRequest(managedBranchFor(job.taskId), improvement);
       settle(job, outcome.outcome, outcome.message, true, outputs, outcome.reason, undefined, checked);
     } catch (cause) {
       // A worker ended by a signal — a person's stop, the wall-clock budget, a crash — rejects rather than returning,
@@ -2358,7 +2362,8 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     const improvement = task.origin?.kind === "interactive" ? task.origin.coreImprovement : undefined;
     if (improvement === undefined) return undefined;
     return {
-      path, head, since: Date.parse(task.createdAt), branch: managedBranchFor(task.taskId), repository: improvement.repository,
+      path, head, since: Date.parse(task.createdAt), branch: managedBranchFor(improvement.followUpOf ?? task.taskId), repository: improvement.repository,
+      ...(improvement.followUpOf === undefined ? {} : { followUp: true }),
       hypothesisId: improvement.hypothesisId, env: githubEnvironment(), stopped: publicationStopped,
       ...(deps.runGit === undefined ? {} : { git: deps.runGit }),
     };
@@ -2378,10 +2383,18 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
   async function send(principalId: string, task: TaskRecord, path: string, head: string, commit: string, agent: string, said: string): Promise<MessageBlock[]> {
     const input = publicationOf(task, path, head);
     if (input === undefined) return [];
+    // Never bring back the branch of a pull request that was merged or closed meanwhile.
+    if (input.followUp) {
+      const check = await checkPullRequest({
+        repository: input.repository, branch: input.branch, hypothesisId: input.hypothesisId, env: input.env,
+        ...(deps.runGh === undefined ? {} : { run: deps.runGh }),
+      });
+      if (check.kind !== "found" || check.state !== "OPEN") return heldPublication(principalId, task.taskId, "pull-request-closed");
+    }
     const done = await sendImprovement({ ...input, evidence: evidenceOf(task.goal), agent, said, gh: deps.runGh ?? runGh }, commit);
     if (done.kind === "held") return heldPublication(principalId, task.taskId, done.reason);
-    recordPublication(principalId, task.taskId, `pushed ${input.branch} and opened a draft pull request`, "done");
-    return checkedPullRequest(task.taskId, { hypothesisId: input.hypothesisId, repository: input.repository });
+    recordPublication(principalId, task.taskId, input.followUp ? `pushed to ${input.branch}` : `pushed ${input.branch} and opened a draft pull request`, "done");
+    return checkedPullRequest(input.branch, { hypothesisId: input.hypothesisId, repository: input.repository });
   }
 
   /**
@@ -2399,22 +2412,27 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       if (decision.kind === "deny" || publicationStopped()) return heldPublication(principalId, task.taskId, "policy");
       const review = await reviewImprovement(input);
       if (review.kind === "held") return heldPublication(principalId, task.taskId, review.reason);
-      if (decision.kind === "execute") return await send(principalId, task, tree.path, head, review.commit, agent, said);
+      // Work steered by what others wrote on a pull request always waits for the owner to see the commit.
+      if (decision.kind === "execute" && !input.followUp) return await send(principalId, task, tree.path, head, review.commit, agent, said);
       const payload = publishPayload({
         taskId: task.taskId, head, commit: review.commit, path: tree.path, branch: input.branch, repository: input.repository, agent, said,
       });
       const vi = ownersLocale() === "vi";
       const description = fitHead(publicationDescription(ownersLocale(), {
-        commit: review.commit, branch: input.branch, repository: input.repository, files: review.files,
+        commit: review.commit, branch: input.branch, repository: input.repository, files: review.files, followUp: input.followUp === true,
       }), 2_000);
       const approval = requestApproval(coordination(), {
         operationDigest: publishDigest(payload), operationDescription: description, effectCategory: "external-write", ttlMs: PUBLISH_APPROVAL_TTL_MS,
       });
       recordPublication(principalId, task.taskId, "waits for the owner", "refused");
       return [
-        publishLine(vi
-          ? "Chưa đẩy gì: chế độ thực thi hiện tại cần bạn duyệt trước. Duyệt thẻ dưới đây để đẩy và mở pull request nháp."
-          : "Nothing was pushed yet: the current execution mode needs your approval first. Approve the card below to push and open the draft pull request."),
+        publishLine(input.followUp
+          ? vi
+            ? "Chưa đẩy gì: công việc này làm theo chữ người khác viết trên pull request, nên bạn duyệt commit trước. Duyệt thẻ dưới đây để đẩy."
+            : "Nothing was pushed yet: this work answered text others wrote on the pull request, so you approve the commit first. Approve the card below to push it."
+          : vi
+            ? "Chưa đẩy gì: chế độ thực thi hiện tại cần bạn duyệt trước. Duyệt thẻ dưới đây để đẩy và mở pull request nháp."
+            : "Nothing was pushed yet: the current execution mode needs your approval first. Approve the card below to push and open the draft pull request."),
         {
           type: "approval-card", owner: "host", approvalId: approval.approvalId, operationDescription: description,
           operationDigest: approval.operationDigest, payload, effectCategory: "external-write", expiresAt: approval.expiresAt,
@@ -2488,8 +2506,9 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       deps.conductor.db,
       `SELECT task_id, json_extract(origin, '$.coreImprovement.repository') AS repository,
               json_extract(origin, '$.coreImprovement.hypothesisId') AS hypothesis_id
-         FROM tasks WHERE repository IS NOT NULL AND state = 'succeeded' AND updated_at >= ?`,
-      since,
+         FROM tasks WHERE repository IS NOT NULL AND state = 'succeeded' AND json_extract(origin, '$.coreImprovement.followUpOf') IS NULL
+          AND (updated_at >= ? OR task_id IN (SELECT json_extract(origin, '$.coreImprovement.followUpOf') FROM tasks WHERE updated_at >= ?))`,
+      since, since,
     );
     for (const row of recent) {
       const check = await checkPullRequest({
@@ -2498,10 +2517,21 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       });
       const news = pullRequestNews(check, ownersLocale());
       if (news === undefined || closing || !deps.conductor.db.isOpen) continue;
+      const dedupKey = `core-pr:${row.task_id}:${news.signature}`;
+      // Once the checks have ended, what the description says was verified can be set against them. Asked once per news.
+      const claims = check.kind === "found" && check.checks.pending === 0 && check.state === "OPEN" &&
+          oneRow(deps.conductor.db, "SELECT 1 AS found FROM notifications WHERE dedup_key = ?", dedupKey) === undefined
+        ? await verified(check, row.repository, ownersLocale())
+        : "";
+      if (closing || !deps.conductor.db.isOpen) continue;
+      // What the owner can do about a failed check or a request for changes, which is theirs alone to ask for.
+      const next = news.failed
+        ? ownersLocale() === "vi" ? ` Để gửi lại cho một công cụ viết mã, gõ /improvements fix ${row.task_id}` : ` To send this back to a coding agent, type /improvements fix ${row.task_id}`
+        : "";
       recordNotification(deps.conductor.db, {
         notificationId: deps.conductor.newId("notice"), principalId, sourceKind: "system",
         category: news.failed ? "alert" : "result", severity: news.failed ? "warning" : "info",
-        title: news.title, body: news.body, dedupKey: `core-pr:${row.task_id}:${news.signature}`, at: at(),
+        title: news.title, body: `${news.body}${claims === "" ? "" : ` ${claims}`}${next}`, dedupKey, at: at(),
       });
     }
   }
@@ -2511,9 +2541,18 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
   const firstFollow = setTimeout(() => void followPullRequests().catch(() => undefined), 5_000);
   firstFollow.unref();
 
+  /** The host's line setting a description's verification claims against the checks and their steps. */
+  async function verified(check: Extract<PullRequestCheck, { kind: "found" }>, repository: string, locale: "vi" | "en"): Promise<string> {
+    if (check.claims.length === 0) return "";
+    const steps = await checkedSteps({
+      repository, env: githubEnvironment(), jobIds: check.ran.flatMap(({ jobId }) => (jobId === undefined ? [] : [jobId])),
+      ...(deps.runGh === undefined ? {} : { run: deps.runGh }),
+    });
+    return claimsText(check.claims, [...check.ran, ...steps], locale);
+  }
+
   /** What GitHub says about the pull request a core-improvement run was to open, as a line under its report. */
-  async function checkedPullRequest(taskId: string, improvement: { hypothesisId: string; repository: string }): Promise<MessageBlock[]> {
-    const branch = managedBranchFor(taskId);
+  async function checkedPullRequest(branch: string, improvement: { hypothesisId: string; repository: string }): Promise<MessageBlock[]> {
     const check = await checkPullRequest({
       repository: improvement.repository,
       branch,
@@ -2523,12 +2562,21 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     });
     const principalId = deps.ownerPrincipalId?.();
     const locale = principalId === undefined ? "vi" : preferredAppIntentLocale({ db: deps.conductor.db, now: at }, principalId) ?? "vi";
-    return [{ type: "text", format: "plain", content: pullRequestText(check, branch, locale), streaming: false }];
+    const claims = check.kind === "found" && check.checks.pending === 0 && check.checks.passed + check.checks.failed > 0
+      ? await verified(check, improvement.repository, locale)
+      : "";
+    const content = [pullRequestText(check, branch, locale), ...(claims === "" ? [] : [claims])].join(" ");
+    return [{ type: "text", format: "plain", content, streaming: false }];
   }
 
   return {
     publishApproved,
     refusePublication,
+    githubAccess: () => ({
+      env: githubEnvironment(),
+      ...(deps.runGh === undefined ? {} : { gh: deps.runGh }),
+      ...(deps.runGit === undefined ? {} : { git: deps.runGit }),
+    }),
     ...(deps.scheduledProjects ? {
       scheduledProjectWait: localWait,
     } : {}),

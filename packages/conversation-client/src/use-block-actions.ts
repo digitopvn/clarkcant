@@ -1109,6 +1109,7 @@ export function useBlockActions({
   /** The model picker a `/model` card draws and a sign-in offers next. */
   const modelPicker = useModelPickerPort(client, t);
   const readImprovements = useCallback(() => client.improvements(), [client]);
+  const readCodingAgents = useCallback(() => client.codingAgents(AbortSignal.timeout(20_000)), [client]);
 
   /** Rows of a `/develop` card asking for a folder's path in words, and why (`FolderEntryReason`). */
   const [folderEntries, setFolderEntries] = useState<Record<string, FolderEntryReason>>({});
@@ -1348,7 +1349,8 @@ export function useBlockActions({
         }),
       ...modelPicker,
       readImprovements,
-      onStartImprovement: (hypothesisId) => void send(`/improvements work ${hypothesisId}`),
+      readCodingAgents,
+      onStartImprovement: (hypothesisId, agent) => void send(`/improvements work ${hypothesisId}${agent === undefined ? "" : ` with ${agent}`}`),
       onSkillRevision: (request) => client.actOnSkillRevision(request),
       onDismissImprovement: (hypothesisId) => void send(`/improvements dismiss ${hypothesisId}`),
       onRestoreImprovements: () => void send("/improvements restore"),
@@ -1363,6 +1365,7 @@ export function useBlockActions({
       timeline,
       modelPicker,
       readImprovements,
+      readCodingAgents,
       answeredFeedbackCards,
       client,
       conversationId,
