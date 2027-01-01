@@ -714,7 +714,7 @@ async function skillsAnswer(services: SlashServices, say: Say, card: CardOf): Pr
       rowId: clip(skill.skillName, 160),
       label: clip(skill.skillName, 300),
       // What a button consents to comes first, so clipping cannot hide it.
-      note: clip(`${reach}${state}${undone}`.trim(), 500),
+      note: clip(`${reach}${state}${undone}${skill.evaluationSpend.tokens === 0 ? "" : say(` Đánh giá đã dùng ${skill.evaluationSpend.tokens} token.`, ` Evaluations used ${skill.evaluationSpend.tokens} tokens.`)}`.trim(), 500),
       badge: skill.setAside
         ? { text: say("tệp đã sửa", "file changed"), tone: "warning" }
         : trial !== undefined

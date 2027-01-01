@@ -125,6 +125,8 @@ export const skillStatusSchema = z.strictObject({
   /** The skill's own file was changed since it was tracked, so no revision is served until it is tracked again. */
   setAside: z.boolean(),
   canRollback: z.boolean(),
+  /** What evaluating this skill's candidates has cost so far. */
+  evaluationSpend: z.strictObject({ tokens: z.number().int().min(0), costUsd: z.number().min(0) }),
   canary: z
     .strictObject({ revisionId: digestSchema, state: z.enum(["collecting", "healthy", "regressed"]), outcomes: z.number().int().min(0) })
     .optional(),

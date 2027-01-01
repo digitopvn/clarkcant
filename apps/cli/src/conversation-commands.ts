@@ -217,6 +217,7 @@ export async function skillsCommand(context: CommandContext): Promise<number> {
       `${skill.skillName}  using ${skill.activeRevisionId.slice(0, 12)} (${skill.activeReason})${skill.setAside ? "  [file changed: the file itself is used]" : ""}`,
       ...(skill.canary === undefined ? [] : [`  on trial ${skill.canary.revisionId.slice(0, 12)}: ${skill.canary.state}, ${String(skill.canary.outcomes)} use(s)`]),
       ...(skill.regressedRevisionId === undefined ? [] : [`  failed and undone: ${skill.regressedRevisionId.slice(0, 12)}`]),
+      ...(skill.evaluationSpend.tokens === 0 ? [] : [`  evaluations used ${String(skill.evaluationSpend.tokens)} tokens ($${skill.evaluationSpend.costUsd.toFixed(4)})`]),
       ...skill.candidates.map((candidate) => {
         const added = [...candidate.addedReach.tools, ...candidate.addedReach.networkHosts, ...candidate.addedReach.paths];
         return `  candidate ${candidate.revisionId}: ${candidate.ready ? "ready" : (candidate.code ?? "not ready")}${added.length === 0 ? "" : `; also reaches ${added.join(", ")}`}`;

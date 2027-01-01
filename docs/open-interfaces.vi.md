@@ -2487,7 +2487,7 @@ Các kỹ năng được giữ theo phiên bản, dành cho chủ node. Chỉ ng
 | GET | `/skill-revisions` | `{ skills }`: bản đang dùng, bản đang thử, bản bị hoàn lại gần nhất và các bản đề xuất kèm phạm vi mỗi bản thêm vào. |
 | POST | `/skill-revisions` | `{ action, skillName, … }` với `action` là `track`, `propose` (`content`), `evaluate` (`revisionId`, `suite`), `try` và `promote` (`revisionId`, `consentedReach`), `stop-trial`, `rollback`, `report-failure`. Trả `{ skill, revisionId?, verdict? }`, hoặc 409 kèm lý do. |
 
-Bộ ca có dạng `{ suiteId, cases: [{ caseId, input, checks: [{ kind: "includes" | "excludes", text }] }] }` với 3 đến 50 ca. `evaluate` gọi model hai lần cho mỗi ca và trả lời khi xong.
+Bộ ca có dạng `{ suiteId, cases: [{ caseId, input, checks: [{ kind: "includes" | "excludes", text }] }] }` với 3 đến 50 ca. `evaluate` gọi model hai lần cho mỗi ca và trả lời khi xong; dừng khẩn cấp sẽ kết thúc nó. Mỗi kỹ năng có `evaluationSpend` (`tokens`, `costUsd`).
 
 ## MCP
 

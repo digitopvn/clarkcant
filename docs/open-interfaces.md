@@ -2460,7 +2460,7 @@ Skills kept under versions, for the node's owner. Changes are person-only: MCP, 
 | GET | `/skill-revisions` | `{ skills }`: the revision in use, any trial, the revision last undone and the candidates with the reach each adds. |
 | POST | `/skill-revisions` | `{ action, skillName, … }` with `action` one of `track`, `propose` (`content`), `evaluate` (`revisionId`, `suite`), `try` and `promote` (`revisionId`, `consentedReach`), `stop-trial`, `rollback`, `report-failure`. Answers `{ skill, revisionId?, verdict? }`, or 409 with the reason. |
 
-A suite is `{ suiteId, cases: [{ caseId, input, checks: [{ kind: "includes" | "excludes", text }] }] }` with 3 to 50 cases. `evaluate` makes two model calls per case and answers when they finish.
+A suite is `{ suiteId, cases: [{ caseId, input, checks: [{ kind: "includes" | "excludes", text }] }] }` with 3 to 50 cases. `evaluate` makes two model calls per case and answers when they finish; an emergency stop ends it. Each skill lists `evaluationSpend` (`tokens`, `costUsd`).
 
 ## MCP
 

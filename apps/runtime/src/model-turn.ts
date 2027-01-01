@@ -51,6 +51,7 @@ import {
   type PiSetting,
   type PiSkill,
   type PiSkillBody,
+  type PiSkillLoad,
   type PiAdapter,
   type ToolDefinition,
   type ContextGuard,
@@ -1480,8 +1481,11 @@ export async function createModelTurn(options: {
      * handed a leading `/skill:<name>` of theirs to expand again (`wordsBesideReferences`).
      */
     skillsFor?: (conversationId: string, messageId: string | undefined) => readonly string[];
-    /** Noted before those skills' words are sent; what it returns is called once a reply to them is finished. */
-    useSkills?: (conversationId: string, messageId: string | undefined) => () => void;
+    /**
+     * Noted before a prompt that carries these skills' words is sent; what it returns is called once a reply to it is
+     * finished, with the skills the session loaded on the way.
+     */
+    useSkills?: (conversationId: string, messageId: string | undefined, included: readonly string[]) => (loads: readonly PiSkillLoad[]) => void;
   };
   /**
    * The widgets a person changed in this conversation, each with what it means now and its revision (#195).
@@ -1807,7 +1811,7 @@ export async function createModelTurn(options: {
   };
   /** The same for an idle turn whose session holds a note that was removed or reworded since. */
   const letGoIfOutdated = (turn: Turn): boolean => {
-    if (!isIdle(turn) || turns.get(turn.conversationId) !== turn || options.memorySessions?.outdated(turn.sessionId) !== true) return false;
+    if (!isIdle(turn) || turns.get(turn.conversationId) !== turn || (options.memorySessions?.outdated(turn.sessionId) !== true && !adapter.skillsOutdated(turn.sessionId))) return false;
     letGo(turn);
     return true;
   };
@@ -3225,7 +3229,11 @@ export async function createModelTurn(options: {
        * recap. One steered on the plain HTTP route was never stored, so it goes with the session and nothing answers
        * it; the person has to send it again.
        */
-      const skillsUsed = participant ? undefined : options.references?.useSkills?.(input.conversationId, input.userMessageId);
+      // Only the skills whose words are in this prompt: one that changed, was cut away or was withheld was not used.
+      const included = (options.references?.skillsFor?.(input.conversationId, input.userMessageId) ?? [])
+        .filter((name) => brief.includes(`<skill name="${name}">`));
+      const skillsUsed = participant ? undefined : options.references?.useSkills?.(input.conversationId, input.userMessageId, included);
+      adapter.takeSkillLoads(promptedSession);
       let replied = false;
       let drainFailed = false;
       /** Why a turn that had already done something stopped, said on its reply instead of replaying it elsewhere. */
@@ -3389,7 +3397,7 @@ export async function createModelTurn(options: {
         );
       }
 
-      skillsUsed?.();
+      skillsUsed?.(adapter.takeSkillLoads(turn.sessionId));
 
       // What this session's model was not given for its data class and the person has not yet been told, said once on
       // this reply by name and class, in their language.

@@ -4,13 +4,13 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { COMPOSER_SURFACE_HEADER, isPersonOnlyRoute, skillRevisionAnswerSchema } from "@clarkcant/contracts";
+import { COMPOSER_SURFACE_HEADER, isPersonOnlyRoute, skillRevisionAnswerSchema, skillStatusListSchema } from "@clarkcant/contracts";
 import { RealPiAdapter } from "@clarkcant/pi-adapter";
 import { listNotifications } from "@clarkcant/storage";
 
 import { handleRequest, type GatewayDeps } from "../src/gateway.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
-import { skillFileFor, skillUse } from "../src/skill-revisions.ts";
+import { skillFileFor, skillUse, stopSkillEvaluations } from "../src/skill-revisions.ts";
 
 /** Skill revisions on a node, with pi's own loader over a real skill folder and a scripted evaluation model. */
 
@@ -113,6 +113,87 @@ describe("skill revisions on a node", () => {
     const card = JSON.stringify((await call("GET", "/conversations/conv_skills/timeline")).body);
     expect(card).toContain('"command":"skills"');
     expect(card).toContain("review-pr");
+  });
+
+  /** A live session of the node's adapter, with what reaches the model captured instead of sent. */
+  async function session(): Promise<{ sessionId: string; listed: string }> {
+    const { sessionId } = await adapter.createWorkerSession({ goal: "review", projectRoots: [], allowedCapabilityRefs: [] });
+    return { sessionId, listed: "" };
+  }
+
+  it("sends a live session's typed /skill: the revision served now, and says the session is outdated", async () => {
+    await act({ action: "track" });
+    const { revisionId } = await act({ action: "propose", content: BETTER });
+    await act({ action: "evaluate", revisionId, suite });
+    const { sessionId } = await session();
+    expect(adapter.skillsOutdated(sessionId)).toBe(false);
+    await act({ action: "try", revisionId });
+    expect(adapter.skillsOutdated(sessionId)).toBe(true);
+    await adapter.steer(sessionId, "/skill:review-pr now");
+    const [load] = adapter.takeSkillLoads(sessionId);
+    expect(readFileSync(load?.path ?? "", "utf8")).toBe(BETTER);
+    await act({ action: "stop-trial" });
+    await adapter.steer(sessionId, "/skill:review-pr again");
+    expect(adapter.takeSkillLoads(sessionId)).toEqual([{ name: "review-pr", path: file }]);
+    await adapter.dispose(sessionId);
+  });
+
+  it("counts a typed or model-read load, which can then be reported", async () => {
+    await act({ action: "track" });
+    const { revisionId } = await act({ action: "propose", content: BETTER });
+    await act({ action: "evaluate", revisionId, suite });
+    await act({ action: "try", revisionId });
+    const served = skillFileFor(services, "review-pr", file);
+    skillUse(services, [], "msg_typed")([{ name: "review-pr", path: served }]);
+    expect((await act({ action: "report-failure" })).skill.canary).toMatchObject({ outcomes: 1 });
+    // A text that is not the one served counts for nothing.
+    skillUse(services, [], "msg_old")([{ name: "review-pr", path: file }]);
+    expect((await act({ action: "report-failure" })).skill.canary).toMatchObject({ outcomes: 1 });
+  });
+
+  it("keeps the files beside a skill reachable from the copy it serves", async () => {
+    mkdirSync(join(file, "..", "references"));
+    writeFileSync(join(file, "..", "references", "guide.md"), "guide");
+    await act({ action: "track" });
+    const { revisionId } = await act({ action: "propose", content: BETTER });
+    await act({ action: "evaluate", revisionId, suite });
+    await act({ action: "try", revisionId });
+    const served = skillFileFor(services, "review-pr", file);
+    expect(served).not.toBe(file);
+    expect(readFileSync(join(served, "..", "references", "guide.md"), "utf8")).toBe("guide");
+    expect(readFileSync(file, "utf8")).toBe(BASE);
+  });
+
+  it("stops an evaluation and still records what it spent", async () => {
+    await act({ action: "track" });
+    const { revisionId } = await act({ action: "propose", content: BETTER });
+    let calls = 0;
+    services.skillModel = {
+      available: () => true,
+      read: async (input) => {
+        calls += 1;
+        input.onCost({ model: "scripted", tokens: 10, costUsd: 0.01 });
+        stopSkillEvaluations(services.runtime.db);
+        return "a migration note";
+      },
+    };
+    const response = await call("POST", "/skill-revisions", { action: "evaluate", skillName: "review-pr", revisionId, suite });
+    expect(response.status).toBe(409);
+    expect(calls).toBe(1);
+    const listed = skillStatusListSchema.parse((await call("GET", "/skill-revisions")).body);
+    expect(listed.skills[0]?.evaluationSpend).toEqual({ tokens: 10, costUsd: 0.01 });
+    expect(listed.skills[0]?.candidates[0]).toMatchObject({ ready: false });
+  });
+
+  it("does not offer again what the person went back from", async () => {
+    await act({ action: "track" });
+    const { revisionId } = await act({ action: "propose", content: BETTER });
+    await act({ action: "evaluate", revisionId, suite });
+    await act({ action: "try", revisionId });
+    await use(5);
+    await act({ action: "promote", revisionId });
+    const back = await act({ action: "rollback" });
+    expect(back.skill.candidates).toEqual([expect.objectContaining({ revisionId, ready: false, code: "ROLLED_BACK" })]);
   });
 
   it("uses the person's own file once they change it", async () => {

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { copyFileSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 
 import {
   type Instant,
@@ -20,6 +20,7 @@ import {
   promoteSkillRevision,
   proposeSkillRevision,
   recordSkillEvaluation,
+  recordSkillEvaluationCost,
   recordSkillOutcome,
   rollbackSkill,
   servingSkillRevisionId,
@@ -27,13 +28,14 @@ import {
   skillCanary,
   skillCandidateReadiness,
   skillCandidates,
+  skillEvaluationSpend,
   skillRegressedRevisionId,
   skillRevision,
   startSkillCanary,
   trackSkill,
   trackedSkillNames,
 } from "@clarkcant/core";
-import { appendAuditEvent, recordNotification } from "@clarkcant/storage";
+import { type Database, appendAuditEvent, recordNotification } from "@clarkcant/storage";
 
 import { preferredAppIntentLocale } from "./app-intents.ts";
 import type { NodeServices } from "./services.ts";
@@ -81,13 +83,35 @@ export function skillFileFor(services: Pick<Services, "runtime" | "conductor">, 
   }
   const revision = skillRevision(deps, skillName, serving);
   if (revision === undefined) return filePath;
-  const folder = join(services.runtime.dataDir, "skill-revisions", digest(skillName));
-  const copy = join(folder, `${serving}.md`);
-  if (readText(copy) !== revision.content) {
-    mkdirSync(folder, { recursive: true, mode: 0o700 });
-    writeFileSync(copy, revision.content, { mode: 0o600 });
-  }
+  // One folder per revision, so a session holding an earlier path can be told apart.
+  const folder = join(services.runtime.dataDir, "skill-revisions", digest(skillName), serving);
+  const copy = join(folder, basename(filePath));
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  mirrorSiblings(dirname(filePath), folder, basename(filePath));
+  if (readText(copy) !== revision.content) writeFileSync(copy, revision.content, { mode: 0o600 });
   return copy;
+}
+
+/** Link what lies beside the skill's file next to the copy, so a path written relative to the file still resolves. */
+function mirrorSiblings(from: string, to: string, own: string): void {
+  const names = new Set(readdirSync(from).filter((name) => name !== own));
+  for (const name of readdirSync(to)) {
+    if (name !== own && !names.has(name)) unlinkSync(join(to, name));
+  }
+  for (const name of names) {
+    const target = join(from, name);
+    const link = join(to, name);
+    if (lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink() === true) continue;
+    // A junction needs no privilege on Windows; a file is copied where a link is refused.
+    if (statSync(target, { throwIfNoEntry: false })?.isDirectory() === true) symlinkSync(target, link, "junction");
+    else {
+      try {
+        symlinkSync(target, link, "file");
+      } catch {
+        copyFileSync(target, link);
+      }
+    }
+  }
 }
 
 async function isSetAside(services: Services, skillName: string): Promise<boolean> {
@@ -107,6 +131,7 @@ export async function skillStatus(services: Services, skillName: string): Promis
     activeReason: active.reason,
     setAside: await isSetAside(services, skillName),
     canRollback: active.reason === "promoted",
+    evaluationSpend: skillEvaluationSpend(deps, skillName),
     ...(canary === undefined ? {} : { canary: { revisionId: canary.revisionId, state: canary.state, outcomes: canary.outcomes } }),
     ...(regressed === undefined ? {} : { regressedRevisionId: regressed }),
     candidates: skillCandidates(deps, skillName)
@@ -161,17 +186,27 @@ function record(services: Pick<Services, "runtime" | "conductor">, skillName: st
 }
 
 /**
- * Called before a prompt that carries these skills is sent; what it returns is called when the reply is finished. A
- * reply is a use that went through. It says nothing about whether the answer was good: only the person says that, with
- * "It went wrong". A run that failed says nothing either, since a provider outage is not the skill's doing.
+ * Called before a prompt that carries these skills is sent; what it returns is called when the reply is finished, with
+ * what the session loaded by `/skill:` or by reading a skill's file. A reply is a use that went through. It says nothing
+ * about whether the answer was good: only the person says that, with "It went wrong". A run that failed says nothing
+ * either, since a provider outage is not the skill's doing.
  */
-export function skillUse(services: Pick<Services, "runtime" | "conductor" | "skills">, skillNames: readonly string[], ref: string): () => void {
+export function skillUse(
+  services: Pick<Services, "runtime" | "conductor" | "skills">,
+  included: readonly string[],
+  ref: string,
+): (loads?: readonly { name: string; path: string }[]) => void {
   const deps = depsOf(services);
-  const served = skillNames.flatMap((name) => {
+  const served = included.flatMap((name) => {
     const revisionId = servingSkillRevisionId(deps, name);
     return revisionId === undefined ? [] : [{ name, revisionId }];
   });
-  return () => {
+  return (loads = []) => {
+    // What was read names the revision by its own words. A text no trial or generation serves is not kept.
+    for (const load of loads) {
+      const text = readText(load.path);
+      if (text !== undefined) record(services, load.name, digest(text), ref, false);
+    }
     for (const { name, revisionId } of served) {
       // A set-aside skill served the person's file, not the revision.
       void services.skills?.source?.(name).then((source) => {
@@ -188,31 +223,52 @@ export type SkillActionOutcome =
 const EVALUATION_LIMIT_MS = 10 * 60_000;
 const EVALUATION_TOKENS = 4_000;
 
+/** Evaluations running now, by node, so that an emergency stop ends them. */
+const evaluating = new WeakMap<Database, Set<AbortController>>();
+
+/** End every evaluation running on this node; answers how many there were. */
+export function stopSkillEvaluations(db: Database): number {
+  const running = [...(evaluating.get(db) ?? [])];
+  for (const controller of running) controller.abort(new Error("the evaluation was stopped"));
+  return running.length;
+}
+
 /** Run every case on both texts with the node's own model, which has no tools, files or conversation here. */
 async function evaluationRuns(
   services: Services,
-  input: { control: string; candidate: string; cases: readonly { caseId: string; input: string }[] },
+  input: { skillName: string; revisionId: string; control: string; candidate: string; cases: readonly { caseId: string; input: string }[] },
 ): Promise<SkillEvalRun[]> {
   const model = services.skillModel;
   if (model === undefined || !model.available()) throw new Error("no model is available to evaluate with");
-  const signal = AbortSignal.timeout(EVALUATION_LIMIT_MS);
+  const deps = depsOf(services);
+  const stop = new AbortController();
+  const running = evaluating.get(services.runtime.db) ?? new Set<AbortController>();
+  evaluating.set(services.runtime.db, running.add(stop));
+  const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(EVALUATION_LIMIT_MS)]);
   const runs: Omit<SkillEvalRun, "runtimeId">[] = [];
   let runtimeId = "node-model";
-  for (const entry of input.cases) {
-    for (const arm of ["control", "candidate"] as const) {
-      const body = input[arm].replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/u, "").trim();
-      const prompt = `Follow these instructions for the task.\n<skill>\n${body}\n</skill>\n\nTask:\n${entry.input}`;
-      const output = await model.read({
-        prompt,
-        texts: [body, entry.input],
-        signal,
-        maxTokens: EVALUATION_TOKENS,
-        onCost: (cost) => {
-          runtimeId = cost.model;
-        },
-      });
-      runs.push({ arm, caseId: entry.caseId, output });
+  try {
+    for (const entry of input.cases) {
+      for (const arm of ["control", "candidate"] as const) {
+        signal.throwIfAborted();
+        const body = input[arm].replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/u, "").trim();
+        const prompt = `Follow these instructions for the task.\n<skill>\n${body}\n</skill>\n\nTask:\n${entry.input}`;
+        const output = await model.read({
+          prompt,
+          texts: [body, entry.input],
+          signal,
+          maxTokens: EVALUATION_TOKENS,
+          onCost: (cost) => {
+            runtimeId = cost.model;
+            recordSkillEvaluationCost(deps, { skillName: input.skillName, revisionId: input.revisionId, ...cost });
+          },
+        });
+        signal.throwIfAborted();
+        runs.push({ arm, caseId: entry.caseId, output });
+      }
     }
+  } finally {
+    running.delete(stop);
   }
   return runs.map((run) => ({ ...run, runtimeId }));
 }
@@ -251,7 +307,7 @@ export async function actOnSkill(services: Services, request: SkillRevisionReque
       if (control === undefined || candidate === undefined) return failure("UNKNOWN_REVISION", "there is no such candidate");
       let runs: SkillEvalRun[];
       try {
-        runs = await evaluationRuns(services, { control: control.content, candidate: candidate.content, cases: request.suite.cases });
+        runs = await evaluationRuns(services, { skillName, revisionId: request.revisionId, control: control.content, candidate: candidate.content, cases: request.suite.cases });
       } catch (cause) {
         return failure("EVALUATION_FAILED", cause instanceof Error ? cause.message : "the evaluation did not finish");
       }

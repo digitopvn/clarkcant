@@ -10,7 +10,7 @@ import type {
   PiExtension,
   PiSetting,
   PiSkill,
-  PiSkillBody,
+  PiSkillBody, PiSkillLoad,
   PiAdapter,
   ProviderAuthEntry,
   ProviderSignInInteraction,
@@ -235,6 +235,14 @@ export class FakePiAdapter implements PiAdapter {
         revision: fakeSkillRevision(skill),
       }))
       .sort((left, right) => left.name.localeCompare(right.name));
+  }
+
+  skillsOutdated(_sessionId: string): boolean {
+    return false;
+  }
+
+  takeSkillLoads(_sessionId: string): PiSkillLoad[] {
+    return [];
   }
 
   async skillSource(_name: string): Promise<string | undefined> {

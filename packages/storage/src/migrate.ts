@@ -2737,6 +2737,35 @@ export const MIGRATIONS: readonly Migration[] = [
         CREATE TRIGGER skill_evaluations_are_not_edited BEFORE UPDATE ON skill_evaluations BEGIN
           SELECT RAISE(ABORT, 'a skill evaluation is never edited');
         END;
+        CREATE TRIGGER skill_revisions_are_not_deleted BEFORE DELETE ON skill_revisions BEGIN
+          SELECT RAISE(ABORT, 'a skill revision is never deleted');
+        END;
+        CREATE TRIGGER skill_evaluations_are_not_deleted BEFORE DELETE ON skill_evaluations BEGIN
+          SELECT RAISE(ABORT, 'a skill evaluation is never deleted');
+        END;
+        -- REPLACE removes the old row without firing a delete trigger, so a second insert of a key is refused itself.
+        CREATE TRIGGER skill_revisions_are_not_replaced BEFORE INSERT ON skill_revisions
+        WHEN EXISTS (SELECT 1 FROM skill_revisions WHERE node_id = NEW.node_id AND skill_name = NEW.skill_name AND revision_id = NEW.revision_id)
+        BEGIN
+          SELECT RAISE(ABORT, 'a skill revision is never replaced');
+        END;
+        CREATE TRIGGER skill_evaluations_are_not_replaced BEFORE INSERT ON skill_evaluations
+        WHEN EXISTS (SELECT 1 FROM skill_evaluations WHERE evaluation_id = NEW.evaluation_id)
+        BEGIN
+          SELECT RAISE(ABORT, 'a skill evaluation is never replaced');
+        END;
+
+        -- What evaluating cost, one row per model call.
+        CREATE TABLE skill_evaluation_costs (
+          cost_id       TEXT PRIMARY KEY,
+          node_id       TEXT NOT NULL,
+          skill_name    TEXT NOT NULL,
+          revision_id   TEXT NOT NULL,
+          model         TEXT NOT NULL,
+          tokens        INTEGER NOT NULL,
+          cost_usd      REAL,
+          at            TEXT NOT NULL
+        );
 
         -- Which revision is in use, and was: one active per skill, as for package generations.
         CREATE TABLE skill_generations (
@@ -2749,7 +2778,8 @@ export const MIGRATIONS: readonly Migration[] = [
           activated_by           TEXT NOT NULL,
           activated_at           TEXT NOT NULL,
           superseded_at          TEXT,
-          regressed_at           TEXT
+          regressed_at           TEXT,
+          rejected_at            TEXT
         );
         CREATE UNIQUE INDEX idx_skill_generations_active ON skill_generations(node_id, skill_name) WHERE superseded_at IS NULL;
 

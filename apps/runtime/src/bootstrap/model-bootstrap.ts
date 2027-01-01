@@ -469,8 +469,8 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
             getNotification(deps.services().runtime.db, deps.services().runtime.identity.ownerPrincipalId, noticeId)?.notice,
         }),
       skillsFor: (conversationId, messageId) => referencedSkillIds(referenceBlocksOf(conversationId, messageId)),
-      useSkills: (conversationId, messageId) =>
-        skillUse(deps.services(), referencedSkillIds(referenceBlocksOf(conversationId, messageId)), messageId ?? deps.services().conductor.newId("skilluse")),
+      useSkills: (_conversationId, messageId, included) =>
+        skillUse(deps.services(), included, messageId ?? deps.services().conductor.newId("skilluse")),
     },
     // The node registers the sample dataset itself, so this is the complete set it holds rather
     // than a guess. The model is told these names because a view over data that is not there

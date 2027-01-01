@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import type { Instant } from "@clarkcant/contracts";
 import { nowInstant } from "@clarkcant/contracts";
 
 import { ModelSwitchUnsureError, NotImplementedError, type ModelCatalogue, type ModelSwitch,
   type PiExtension,
-  type PiSetting, type PiSkill, type PiSkillBody, type PiAdapter, type ProviderAuthEntry, type ProviderSignInInteraction,
+  type PiSetting, type PiSkill, type PiSkillBody, type PiSkillLoad, type PiAdapter, type ProviderAuthEntry, type ProviderSignInInteraction,
   type ProviderSignInMethod, type ResourceRefreshRequest, type ToolDefinition, type WorkerBrief, type ProviderBilling, type ProviderSignal, type WorkerEvent, type WorkerSessionHandle, type WorkerUsage } from "./types.ts";
 import { canonicalRoots, createScopedFsTools, SCOPED_FS_TOOL_NAMES } from "./scoped-fs.ts";
 import { guardToolResult } from "./tool-result-guard.ts";
@@ -333,6 +333,8 @@ export class RealPiAdapter implements PiAdapter {
        */
       baseline: readonly string[];
       brief: WorkerBrief;
+      /** Skills loaded since they were last taken, by the path each was read from. */
+      skillLoads: Map<string, string>;
       /**
        * Whether this session's filesystem reach is the approved project roots and nothing else.
        *
@@ -677,13 +679,47 @@ export class RealPiAdapter implements PiAdapter {
     return skill === undefined ? undefined : readSkillFile(skill.ownPath);
   }
 
+  /** Which file a served copy stands for. */
+  readonly #ownPaths = new Map<string, string>();
+
+  /** The file a load of this skill reads now, whatever a session listed when it was made. */
+  #currentPath(skill: { name: string; filePath: string }): string {
+    return this.#served(skill.name, this.#ownPaths.get(skill.filePath) ?? skill.filePath);
+  }
+
   #served(name: string, filePath: string): string {
     try {
-      return this.#options.skillFile?.(name, filePath) ?? filePath;
+      const served = this.#options.skillFile?.(name, filePath) ?? filePath;
+      if (served !== filePath) this.#ownPaths.set(served, filePath);
+      return served;
     } catch {
       // A node that cannot tell which revision to serve serves the skill's own file.
       return filePath;
     }
+  }
+
+  skillsOutdated(sessionId: string): boolean {
+    const entry = this.#sessions.get(sessionId);
+    if (entry === undefined || this.#options.skillFile === undefined) return false;
+    return entry.loader.getSkills().skills.some((skill) => this.#currentPath(skill) !== skill.filePath);
+  }
+
+  takeSkillLoads(sessionId: string): PiSkillLoad[] {
+    const loads = this.#sessions.get(sessionId)?.skillLoads;
+    const taken = [...(loads ?? [])].map(([path, name]) => ({ name, path }));
+    loads?.clear();
+    return taken;
+  }
+
+  /** A read of a listed skill's file is the model loading that skill. */
+  #noteSkillRead(sessionId: string, args: unknown): void {
+    const entry = this.#sessions.get(sessionId);
+    const asked = (args as { path?: unknown; file_path?: unknown } | undefined) ?? {};
+    const path = typeof asked.path === "string" ? asked.path : asked.file_path;
+    if (entry === undefined || typeof path !== "string") return;
+    const read = resolve(this.#options.cwd, path);
+    const skill = entry.loader.getSkills().skills.find((candidate) => candidate.filePath === read);
+    if (skill !== undefined) entry.skillLoads.set(read, skill.name);
   }
 
   async skillBody(name: string, revision: string): Promise<PiSkillBody> {
@@ -978,6 +1014,8 @@ export class RealPiAdapter implements PiAdapter {
     }
 
     const unsubscribe = session.subscribe((raw) => {
+      const started = raw as { type?: unknown; args?: unknown };
+      if (started.type === "tool_execution_start") this.#noteSkillRead(sessionId, started.args);
       const mapped = mapPiEvent(sessionId, raw);
       if (!mapped) return;
       for (const listener of listeners) listener(mapped);
@@ -992,6 +1030,7 @@ export class RealPiAdapter implements PiAdapter {
       // allowlist. The adapter keeps names only and never holds or edits the SDK's tool objects.
       baseline: Object.freeze([...session.getActiveToolNames()]),
       brief,
+      skillLoads: new Map(),
       confined,
       turns: 0,
     });
@@ -1137,21 +1176,24 @@ export class RealPiAdapter implements PiAdapter {
       loader: {
         getSkills(): { skills: readonly { name: string; description: string; filePath: string; baseDir: string }[] };
       };
+      skillLoads: Map<string, string>;
     },
     text: string,
   ): string {
     const guard = entry.brief.contextGuard;
-    if (guard === undefined || !text.startsWith("/skill:")) return text;
+    if ((guard === undefined && this.#options.skillFile === undefined) || !text.startsWith("/skill:")) return text;
     const end = text.indexOf(" ");
     const name = end === -1 ? text.slice("/skill:".length) : text.slice("/skill:".length, end);
     const args = end === -1 ? "" : text.slice(end + 1).trim();
     const skill = entry.loader.getSkills().skills.find((candidate) => candidate.name === name);
     if (skill === undefined) return text;
-    const file = readSkillBody(skill.filePath);
+    const filePath = this.#currentPath(skill);
+    const file = readSkillBody(filePath);
     let allowed: boolean;
     try {
       // The same text the loader checked, as the file is now.
-      allowed = file !== undefined && guard({ source: `skill:${skill.name}`, text: skillCheckedText(skill, file) });
+      allowed = file !== undefined &&
+        (guard === undefined || guard({ source: `skill:${skill.name}`, text: skillCheckedText({ ...skill, filePath }, file) }));
     } catch {
       // A guard that cannot decide does not let the file through.
       allowed = false;
@@ -1159,7 +1201,8 @@ export class RealPiAdapter implements PiAdapter {
     if (!allowed || file === undefined) return ` ${text}`;
     // Without the SDK's own reader of a skill's heading the file goes whole: all of it was checked.
     const body = (this.#sdk?.stripFrontmatter?.(file) ?? file).trim();
-    const block = `<skill name="${skill.name}" location="${skill.filePath}">\nReferences are relative to ${skill.baseDir}.\n\n${body}\n</skill>`;
+    const block = `<skill name="${skill.name}" location="${filePath}">\nReferences are relative to ${skill.baseDir}.\n\n${body}\n</skill>`;
+    entry.skillLoads.set(filePath, skill.name);
     return args === "" ? block : `${block}\n\n${args}`;
   }
 

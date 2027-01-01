@@ -58,6 +58,7 @@ export type SkillEvolutionRefusal =
   | "NO_CANARY"
   | "CANARY_NOT_HEALTHY"
   | "PREVIOUSLY_REGRESSED"
+  | "ROLLED_BACK"
   | "NO_PREVIOUS_REVISION";
 
 export type SkillOutcome<T> =
@@ -403,6 +404,16 @@ function eligible(
   if ((failed?.n ?? 0) > 0) {
     return { ok: false, code: "PREVIOUSLY_REGRESSED", message: "this revision already failed; propose a new one" };
   }
+  const rejected = oneRow<{ n: number }>(
+    deps.db,
+    "SELECT COUNT(*) AS n FROM skill_generations WHERE node_id = ? AND skill_name = ? AND revision_id = ? AND rejected_at IS NOT NULL",
+    deps.nodeId,
+    input.skillName,
+    input.revisionId,
+  );
+  if ((rejected?.n ?? 0) > 0) {
+    return { ok: false, code: "ROLLED_BACK", message: "you went back from this revision; propose a new one" };
+  }
   const verdicts = skillEvaluations(deps, input.skillName, input.revisionId)
     .filter((evaluation) => evaluation.controlRevisionId === current.revision_id)
     .map((evaluation) => evaluation.verdict);
@@ -492,6 +503,10 @@ export function rollbackSkill(deps: SkillEvolutionDeps, input: { skillName: stri
   return transaction(deps.db, () => {
     const current = activeRow(deps, input.skillName);
     const value = current === undefined ? undefined : goBack(deps, current);
+    // The person turned this one down, so it is not offered again.
+    if (value !== undefined && current !== undefined) {
+      deps.db.prepare("UPDATE skill_generations SET rejected_at = ? WHERE generation_id = ?").run(deps.now(), current.generation_id);
+    }
     return value === undefined
       ? refuse<SkillGeneration>("NO_PREVIOUS_REVISION", "there is no earlier revision to go back to")
       : { ok: true as const, value };
@@ -544,4 +559,27 @@ export function latestSkillUse(deps: SkillEvolutionDeps, skillName: string): str
   const subject = openCanary(deps, skillName)?.canary_id ?? activeRow(deps, skillName)?.generation_id;
   if (subject === undefined) return undefined;
   return oneRow<{ ref: string }>(deps.db, "SELECT ref FROM skill_outcomes WHERE subject_id = ? ORDER BY rowid DESC LIMIT 1", subject)?.ref;
+}
+
+/** What one model call of an evaluation cost, kept whether or not the evaluation finished. */
+export function recordSkillEvaluationCost(
+  deps: SkillEvolutionDeps,
+  input: { skillName: string; revisionId: string; model: string; tokens: number; costUsd?: number | undefined },
+): void {
+  deps.db
+    .prepare(
+      `INSERT INTO skill_evaluation_costs (cost_id, node_id, skill_name, revision_id, model, tokens, cost_usd, at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(deps.newId("skillcost"), deps.nodeId, input.skillName, input.revisionId, input.model, input.tokens, input.costUsd ?? null, deps.now());
+}
+
+export function skillEvaluationSpend(deps: SkillEvolutionDeps, skillName: string): { tokens: number; costUsd: number } {
+  const row = oneRow<{ tokens: number; cost: number }>(
+    deps.db,
+    "SELECT COALESCE(SUM(tokens), 0) AS tokens, COALESCE(SUM(cost_usd), 0) AS cost FROM skill_evaluation_costs WHERE node_id = ? AND skill_name = ?",
+    deps.nodeId,
+    skillName,
+  );
+  return { tokens: Number(row?.tokens ?? 0), costUsd: Number(row?.cost ?? 0) };
 }

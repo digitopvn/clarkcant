@@ -113,7 +113,7 @@ export const UNWATCHED_TABLES: ReadonlySet<string> = new Set([
   "memory_records", "memory_revisions", "memory_versions", "memory_version_notes", "memory_state", "memory_passes",
   "memory_left_out", "memory_forgotten", "memory_given", "memory_pauses", "heard_names", "learned_names",
   // Skill revisions: read when `/skills` or the list is asked for; an undone revision also raises a notice.
-  "skill_revisions", "skill_evaluations", "skill_generations", "skill_canaries", "skill_outcomes",
+  "skill_revisions", "skill_evaluations", "skill_generations", "skill_canaries", "skill_outcomes", "skill_evaluation_costs",
   "session_files", "project_index", "history_embeddings_meta", "saved_tools", "saved_tool_versions",
   "kept_resource_references", "automation_targets", "onboarding_checkpoints", "feedback_reports",
 ]);

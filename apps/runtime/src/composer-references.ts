@@ -353,6 +353,10 @@ export async function referenceBrief(input: {
           lines.push(`- Kỹ năng ${referenceToken(reference)}: đã thay đổi hoặc bị gỡ sau khi gửi, nên không được chèn.`);
           break;
         }
+        if (remaining <= 0) {
+          lines.push(`- Kỹ năng ${referenceToken(reference)}: không còn chỗ trong lượt này, nên không được chèn.`);
+          break;
+        }
         const text = body.body.length <= remaining ? body.body : `${body.body.slice(0, Math.max(0, remaining))}\n[…đã cắt bớt]`;
         remaining -= Math.min(body.body.length, remaining);
         lines.push(`- Kỹ năng ${referenceToken(reference)}: làm theo chỉ dẫn trong khối <skill> bên dưới cho yêu cầu này.`);

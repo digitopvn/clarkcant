@@ -125,6 +125,11 @@ describe("skill evolution", () => {
     expect(skillRevision(deps, skillName, revisionId)).toMatchObject({ content: BETTER, baseRevisionId: baseline?.revisionId });
     expect(() => db.prepare("UPDATE skill_revisions SET document = '{}'").run()).toThrow(/never edited/);
     expect(() => db.prepare("UPDATE skill_evaluations SET document = '{}'").run()).toThrow(/never edited/);
+    expect(() => db.prepare("DELETE FROM skill_revisions").run()).toThrow(/never deleted/);
+    expect(() => db.prepare("DELETE FROM skill_evaluations").run()).toThrow(/never deleted/);
+    for (const table of ["skill_revisions", "skill_evaluations"]) {
+      expect(() => db.prepare(`INSERT OR REPLACE INTO ${table} SELECT * FROM ${table}`).run()).toThrow(/never replaced/);
+    }
   });
 
   it("activates nothing without the owner, a better evaluation and a healthy canary", () => {
@@ -187,7 +192,11 @@ describe("skill evolution", () => {
     expect(rollbackSkill(deps, { skillName, by: "prin_agent" })).toMatchObject({ code: "NOT_THE_OWNER" });
     expect(value(rollbackSkill(deps, { skillName, by: OWNER })).revisionId).not.toBe(revisionId);
     expect(rollbackSkill(deps, { skillName, by: OWNER })).toMatchObject({ code: "NO_PREVIOUS_REVISION" });
-    value(startSkillCanary(deps, { skillName, revisionId, by: OWNER }));
+    // What the owner went back from is not offered again; another candidate still can be.
+    expect(startSkillCanary(deps, { skillName, revisionId, by: OWNER })).toMatchObject({ code: "ROLLED_BACK" });
+    const next = value(proposeSkillRevision(deps, { skillName, content: `${BETTER}Check indexes.\n`, origin: { kind: "person" } })).revisionId;
+    value(recordSkillEvaluation(deps, { skillName, revisionId: next, suite, runs: runs(["a"], ["a", "b", "c"]) }));
+    value(startSkillCanary(deps, { skillName, revisionId: next, by: OWNER }));
     value(cancelSkillCanary(deps, { skillName, by: OWNER }));
     expect(skillCanary(deps, skillName)).toBeUndefined();
   });
