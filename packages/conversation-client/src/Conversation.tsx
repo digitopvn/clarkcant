@@ -218,7 +218,7 @@ export function Conversation({
   const { themeChoice, resolvedTheme, applyThemeChoice } = useTheme();
   const appearance = useAppearance(client);
   const localeState = useLocale();
-  const { modelAlias, modelNote, cycleModel, selectModel } = useModelAlias(client, localeState.t);
+  const { modelAlias, aliasModel, modelNote, cycleModel, selectModel } = useModelAlias(client, localeState.t);
   const active = useActiveModel(client);
   const activeModel = active?.model;
   const nodeId = active?.nodeId;
@@ -1279,6 +1279,7 @@ export function Conversation({
           photoVoiceClient={voiceOpening || voiceOpen ? undefined : photoVoice}
           photoService={conversationId === undefined ? undefined : { client, conversationId, onOpenSettings: openModelSettings }}
           modelAlias={needsModel === true ? undefined : modelAlias}
+          aliasModel={aliasModel}
           modelNote={modelNote}
           activeModel={activeModel}
           error={error}

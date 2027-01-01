@@ -126,5 +126,6 @@ test("the statusline names the model the next turn runs and its thinking level, 
   await expect(statusline).toContainText("claude-opus-5-5");
   await expect(statusline).toContainText("suy nghĩ: high");
   await expect(statusline).not.toContainText("deepseek-v4-flash");
-  await page.unroute("**/node");
+  // Reads still in flight are dropped, not reported: the page closes under them.
+  await page.unrouteAll({ behavior: "ignoreErrors" });
 });

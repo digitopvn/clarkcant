@@ -732,9 +732,18 @@ export function useAppIntentSurfaces({
       // Only the logo is carried out before the node answers. Leaving the start screen for itself leaves nothing behind,
       // so there is nothing to say when the node could not be told.
       const leftConversation = kind === "nav.home" && conversationId !== undefined;
+      // A notification or another navigation can take focus while the gear waits for the node.
+      const surfaceAtClick = surfaceRequest.current;
       void clickAppIntent(kind, {
+        managesWindow: hasDesktopChrome(),
         ask: () => client.sendAppIntent(request),
-        run: runIntent,
+        run: (decision) => {
+          if (kind === "settings.open" && surfaceAtClick !== surfaceRequest.current) {
+            setIntentNotice(t("intents.settingsSuperseded"));
+            return;
+          }
+          runIntent(decision);
+        },
         ...(extra?.inboxTarget === undefined ? {} : { target: { inboxTarget: extra.inboxTarget } }),
         onLookupFailed: () => setIntentNotice(t("intents.commandLookupFailed")),
         ...(leftConversation

@@ -689,11 +689,14 @@ export function runAppIntentAtOnce(kind: AppIntentKind, deps: RunAtOnceDeps): Pr
 /**
  * Clicks that only open a view the person asked for by pressing its button. The page opens it at once and tells the node
  * beside that: waiting for the node made a button feel dead. Typed commands and sentences still wait, because only the
- * node reads what they mean.
+ * node reads what they mean. In a desktop shell these wait too: opening one can resize the window, and the order of the
+ * node's answer against the window collapsing or a notification decides which surface ends up in front.
  */
 const CLICKS_OPENED_AT_ONCE: ReadonlySet<AppIntentKind> = new Set<AppIntentKind>(["settings.open", "inbox.open"]);
 
 export interface ClickAppIntentDeps {
+  /** Set in a desktop shell, whose window the opened view may have to resize. */
+  managesWindow?: boolean;
   /** What the click carries besides its kind, for a view opened before the node has answered. */
   target?: { inboxTarget?: string };
   /** Asks the node what the click means; for a click run at once, the node's record of it. */
@@ -715,7 +718,7 @@ export interface ClickAppIntentDeps {
  */
 export function clickAppIntent(kind: AppIntentKind, deps: ClickAppIntentDeps): Promise<void> {
   if (runsAtOnce(kind)) return runAppIntentAtOnce(kind, deps);
-  if (CLICKS_OPENED_AT_ONCE.has(kind)) {
+  if (CLICKS_OPENED_AT_ONCE.has(kind) && deps.managesWindow !== true) {
     deps.run({ kind: "intent", intent: { kind, ...deps.target }, requiresConfirmation: false, readBack: "" });
     return deps.ask().then(
       () => undefined,
