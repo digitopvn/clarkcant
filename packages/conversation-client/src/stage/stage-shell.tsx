@@ -154,10 +154,19 @@ function applePlatform(): boolean {
   return typeof navigator !== "undefined" && /mac|iphone|ipad|ipod/i.test(navigator.platform);
 }
 
+/*
+ * Opening another conversation draws the conversation again from nothing. The drawer is how the person is looking, not
+ * part of a conversation, so it stays as they had it until the page is loaded again.
+ */
+let drawerLeftOpen = false;
+
 function Stage({ shell, ...props }: StageShellProps & { shell: HTMLDivElement }): ReactElement {
   const { client, connection, listening, working, composerInput } = props;
   const t = useT();
-  const [chatOpen, setChatOpen] = useState(false);
+  const [chatOpen, setChatOpen] = useState(drawerLeftOpen);
+  useEffect(() => {
+    drawerLeftOpen = chatOpen;
+  }, [chatOpen]);
   // The statusline is folded away on the stage until it is asked for; the drawer, being the chat, always shows it.
   const [statusOpen, setStatusOpen] = useState(false);
   const [targets, setTargets] = useState<Targets>(NO_TARGETS);
