@@ -138,7 +138,9 @@ describe("/terminal and /voice", () => {
   });
 
   it("says why in the person's language when the folder does not exist, and opens nothing", async () => {
-    const answered = () => JSON.stringify(messagesSince(services.runtime.db, "conv_list", 0, 40).at(-1)?.blocks);
+    // The text itself, not its JSON form: a Windows path gains backslashes when serialised.
+    const answered = () => (messagesSince(services.runtime.db, "conv_list", 0, 40).at(-1)?.blocks ?? [])
+      .map((block) => (block.type === "text" ? block.content : "")).join("\n");
     const missing = join(dir, "missing");
     await say(`/terminal ${missing}`);
     expect(answered()).toContain(`Không có thư mục ${missing}`);
