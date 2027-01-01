@@ -68,7 +68,7 @@ import { useConnectionStatus } from "./use-connection-status.ts";
 import { useNodeEvents } from "./use-node-events.ts";
 import { ConnectionNotice } from "./connection-notice.tsx";
 import { useActiveModel } from "./use-active-model.ts";
-import { useModelAlias } from "./use-model-alias.ts";
+import { modelSwitchShortcut, useModelAlias } from "./use-model-alias.ts";
 import type { PhotoMicrophone, PhotoVoiceClient } from "./use-photo-voice.ts";
 import { useDynamicSuggestions } from "./use-dynamic-suggestions.ts";
 import { useInputModalityState } from "./use-input-modality-state.ts";
@@ -1151,6 +1151,7 @@ export function Conversation({
           onToggleScheme={applyThemeChoice}
           // Like the composer's label: no model is named while the node says one still has to be chosen.
           model={needsModel === true ? undefined : modelAlias ?? activeModel?.id}
+          modelShortcut={needsModel === true || modelAlias === undefined ? undefined : modelSwitchShortcut(typeof navigator === "undefined" ? undefined : navigator.platform)}
           onOpenModel={() => void appIntents.openSettings("ai")}
           onTalk={() => void talkFromHere(openVoice)}
           onOpenLibrary={() => appIntents.clickIntent("artifacts.open")}

@@ -67,7 +67,7 @@ ${S} .cc-onstage-chat {
   color: var(--cc-text); font: inherit; font-weight: 700; cursor: pointer;
 }
 ${S} .cc-onstage-chat[aria-expanded="true"] { background: var(--cc-stage-highlight); color: var(--cc-stage-primary); }
-${S} .cc-onstage-chat kbd, ${S} .cc-onstage-kbd {
+${S} .cc-onstage-chat kbd, ${S} .cc-onstage-model kbd, ${S} .cc-onstage-kbd {
   font: var(--cc-text-meta) var(--cc-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); color: var(--cc-text-tertiary);
 }
 
@@ -206,7 +206,11 @@ ${S} .cc-onstage-stop {
   background: var(--cc-stage-danger-fill); color: var(--cc-danger); font: inherit; font-weight: 700;
 }
 ${S} .cc-onstage-stop:disabled { opacity: 0.45; cursor: default; }
-${S} .cc-model-switch:not(:has([data-model-note="true"])) { display: none; }
+/* The header's pill names the model. Where the header has no room for it, the open drawer says it beside the composer. */
+${CLOSED} .cc-model-switch:not(:has([data-model-note="true"])) { display: none; }
+@media (min-width: 600px) {
+  ${S} .cc-model-switch:not(:has([data-model-note="true"])) { display: none; }
+}
 ${CLOSED}:not([data-stage-status="open"]) .cc-hint[data-statusline="true"] { display: none; }
 ${S} .cc-onstage-details {
   display: flex; align-items: center; gap: 4px; margin: 4px auto 0; min-height: 24px; padding: 0 10px; border: 0; border-radius: 999px;
@@ -381,6 +385,10 @@ ${S} .cc-onstage-ref-mark {
   ${VOICE_BAR} .cc-voice-status { max-width: 9ch; }
   ${VOICE_BAR} .cc-voice-action-icon, ${VOICE_BAR} [data-voice-mute] .cc-voice-action-icon { width: 36px; height: 36px; }
   ${VOICE_BAR} .cc-onstage-stop { width: 40px; padding: 0; gap: 0; font-size: 0; }
+}
+/* A chord is only said to a keyboard that has room for it. */
+@media (max-width: 899.98px), (hover: none) and (pointer: coarse) {
+  ${S} .cc-onstage-model kbd { display: none; }
 }
 @media (pointer: coarse) {
   ${S} .cc-onstage-details { min-height: 44px; }

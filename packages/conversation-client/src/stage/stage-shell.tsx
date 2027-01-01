@@ -44,6 +44,8 @@ export interface StageShellProps {
   resolvedTheme: ResolvedColorScheme;
   onToggleScheme: (scheme: ResolvedColorScheme) => void;
   model: string | undefined;
+  /** The chord that changes the model, as this keyboard spells it, when the node has profiles to change between. */
+  modelShortcut: string | undefined;
   onOpenModel: () => void;
   onTalk: () => void;
   onOpenLibrary: () => void;
@@ -408,9 +410,11 @@ function Stage({ shell, ...props }: StageShellProps & { shell: HTMLDivElement })
             data-stage-model="true"
             aria-label={t("stage.model").replace("{model}", props.model)}
             title={t("stage.model").replace("{model}", props.model)}
+            aria-keyshortcuts={props.modelShortcut === undefined ? undefined : apple ? "Meta+]" : "Control+]"}
             onClick={props.onOpenModel}
           >
             <span>{props.model}</span>
+            {props.modelShortcut !== undefined && <kbd aria-hidden="true">{props.modelShortcut}</kbd>}
             <svg className="cc-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M7 10l5 5 5-5" />
             </svg>

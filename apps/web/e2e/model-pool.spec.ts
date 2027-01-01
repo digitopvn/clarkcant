@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { expect, type Page } from "@playwright/test";
-import { test } from "./layout-journeys.ts";
+import { modelName, STAGE_RUN, test } from "./layout-journeys.ts";
 
 /**
  * Changing the model with one key, in a real browser.
@@ -87,7 +87,7 @@ test("a failed first read of the pool is asked again, so the label still appears
   });
   await openApp(page);
   // Whichever profile an earlier journey left the node on: what matters is that one is named.
-  await expect(page.locator("[data-model-label]").first()).toBeVisible({ timeout: 15_000 });
+  await expect(modelName(page).first()).toBeVisible({ timeout: 15_000 });
   expect(reads).toBeGreaterThan(1);
 });
 
@@ -95,6 +95,7 @@ test("a touch phone is told which model it is on, without a key chord it has no 
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   const page = await context.newPage();
   await openApp(page);
+  // On the stage a phone's header has no room for the model, so the open drawer says it beside the composer.
   await expect(page.locator("[data-model-label]").first()).toBeVisible({ timeout: 15_000 });
   await expect(page.locator('.cc-model-switch [data-model-note="shortcut"]')).toBeHidden();
   await context.close();
@@ -102,9 +103,11 @@ test("a touch phone is told which model it is on, without a key chord it has no 
 
 test("a keyboard is told the chord that changes the model", async ({ page }) => {
   await openApp(page);
-  await expect(page.locator('.cc-model-switch [data-model-note="shortcut"]')).toBeVisible({ timeout: 15_000 });
+  // The stage says it on the header's model pill, classic beside the composer.
+  const hint = page.locator(STAGE_RUN ? "[data-stage-model] kbd" : '.cc-model-switch [data-model-note="shortcut"]');
+  await expect(hint).toBeVisible({ timeout: 15_000 });
   // The chord is the platform's own: Ctrl on Windows and Linux, Command on macOS.
-  await expect(page.locator('.cc-model-switch [data-model-note="shortcut"]')).toContainText(/Ctrl\+\]|⌘\]/u);
+  await expect(hint).toContainText(/Ctrl\+\]|⌘\]/u);
 });
 test("the statusline names the model the next turn runs and its thinking level, and follows a switch", async ({ page }) => {
   // The fixture node runs no model, so the node's answer is given one; everything else in it is the node's own.
