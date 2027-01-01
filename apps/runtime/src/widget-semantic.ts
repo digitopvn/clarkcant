@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
 import {
+  type ActionProposal,
   type Instant,
   type SemanticAction,
   type SemanticProposal,
@@ -51,7 +52,7 @@ import {
   readDocumentPage,
 } from "@clarkcant/contracts";
 import { ARTIFACT_VIEWER_KIND, AUDIO, CALENDAR, CAROUSEL, DIAGRAM, DOCUMENT, GALLERY, IMAGE, STATUS_CARD_KIND, TIMELINE, TREE, VIDEO, YOUTUBE } from "@clarkcant/data-canvas";
-import { type WidgetDeps, getActionBinding, getInstance, liveStateOf, readWidgetStateRow, semanticViewOf } from "@clarkcant/core";
+import { type WidgetDeps, decideExecution, getActionBinding, getCapability, listPermissionGrants, readExecutionPolicy, getInstance, liveStateOf, readWidgetStateRow, semanticViewOf } from "@clarkcant/core";
 import {
   findCompositionByInstance,
   getDatasetForPrincipal,
@@ -456,11 +457,30 @@ export function withSemanticState(deps: SemanticDeps, view: SemanticView): Seman
 }
 
 /**
+ * Whether the policy would run this with no card: false where it asks or refuses, undefined for an action that never
+ * gets a card. A saved permission for the capability counts as running, whichever build of the package it names.
+ */
+function runsWithoutCard(deps: SemanticDeps, instanceId: string, proposal: ActionProposal): boolean | undefined {
+  if (proposal.kind !== "perform" && proposal.kind !== "invoke") return undefined;
+  const principalId = getInstance(deps, instanceId)?.ownerPrincipalId;
+  if (principalId === undefined) return true;
+  const category = proposal.kind === "perform" ? "local-write" : (getCapability(deps, proposal.capabilityRef)?.effectCategory ?? "local-write");
+  const decision = decideExecution({
+    policy: readExecutionPolicy(deps, principalId),
+    action: { kind: "effect", category, operationDigest: `voice-offer:${instanceId}` },
+    intent: { kind: "interactive" },
+  });
+  if (decision.kind !== "ask") return decision.kind === "execute";
+  return proposal.kind === "invoke" && listPermissionGrants(deps.db, principalId, deps.now()).some(
+    (grant) => grant.subject.kind === "capability" && grant.subject.capabilityRef === proposal.capabilityRef,
+  );
+}
+
+/**
  * The live view voice decides a sentence against, for the focused instance.
  *
- * An action a widget offers is never marked as needing a spoken yes: whether it runs, or waits on the host's card, is the
- * person's execution policy's decision, made once in the perform path. A spoken yes before it would be a second
- * confirmation the typed path does not ask for.
+ * Where the execution policy draws a card for an action, that card is the one gate, so the action is not also marked as
+ * needing a spoken yes. Where the policy would run it with no card, a binding that declares approval keeps the question.
  */
 export function focusedSemanticView(deps: SemanticDeps, instanceId: string): SemanticView | undefined {
   const view = semanticViewOf(deps, instanceId, { source: "live" });
@@ -469,10 +489,10 @@ export function focusedSemanticView(deps: SemanticDeps, instanceId: string): Sem
     const proposal = getActionBinding(deps, action.actionBindingId)?.proposal;
     // Neither can be said as a name alone: which row, and what it becomes, is a sentence for Clark's own turn.
     if (proposal?.kind === "view" && (proposal.operation === "data.edit" || proposal.operation === "data.propose")) return [];
-    // A perform and a capability call are the execution policy's to ask about, with its card as the one gate: a spoken
-    // question first would have the person confirm the same press twice. Any other action gets no card, so its flag stays.
-    const carded = proposal?.kind === "perform" || proposal?.kind === "invoke";
-    return [action.requiresApproval && carded ? { ...action, requiresApproval: false } : action];
+    // A spoken question before a card would have the person confirm the same press twice.
+    return [action.requiresApproval && proposal && runsWithoutCard(deps, instanceId, proposal) === false
+      ? { ...action, requiresApproval: false }
+      : action];
   });
   return withSemanticState(deps, { ...view, availableActions });
 }

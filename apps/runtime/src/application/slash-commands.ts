@@ -322,10 +322,20 @@ async function terminalAnswer(
 
 /** The rows of `/policy` that say which mode is in force, and offer the other two to the person's press. */
 function modeRows(services: SlashServices, say: Say): CommandCard["rows"] {
-  const now = readExecutionPolicy(
+  const policy = readExecutionPolicy(
     { db: services.runtime.db, now: services.conductor.now },
     services.runtime.identity.ownerPrincipalId,
-  ).mode;
+  );
+  // While everything is refused no mode decides anything, so none is shown as in force and none is offered.
+  if (policy.prohibition === "all") {
+    return [{
+      rowId: "mode-deny",
+      label: say("Từ chối mọi việc đang bật", "Deny everything is on"),
+      note: say("Mọi việc có tác động đều bị từ chối. Tắt trong Cài đặt → Kiểm soát.", "Every effect is refused. Turn it off in Settings → Control."),
+      current: true,
+      actions: [],
+    }];
+  }
   const modes = [
     ["autonomous", say("Tự chủ", "Autonomous"), say("Làm luôn; chỉ hỏi khi có rủi ro đáng kể.", "Acts; asks only when a risk is material.")],
     ["guarded", say("Có rào chắn", "Guarded"), say("Rào chắn xem xét trước những loại việc bạn đã chọn.", "Guardrails judge the classes you chose first.")],
@@ -335,7 +345,7 @@ function modeRows(services: SlashServices, say: Say): CommandCard["rows"] {
     rowId: `mode-${mode}`,
     label,
     note,
-    ...(mode === now
+    ...(mode === policy.mode
       ? { current: true, actions: [] }
       : { actions: [{ actionId: "switch", label: say("Chuyển", "Switch"), tone: "neutral" as const, action: { kind: "set-execution-mode" as const, mode } }] }),
   }));
@@ -355,12 +365,15 @@ function policyAnswer(services: SlashServices, at: () => Instant, say: Say, card
   const shown = grants.slice(0, 60 - modes.length);
   return {
     text:
-      grants.length === 0
+      (modes[0]?.rowId === "mode-deny"
+        ? say("“Từ chối mọi việc” đang bật: mọi việc có tác động đều bị từ chối. ", "Deny everything is on: every effect is refused. ")
+        : "") +
+      (grants.length === 0
         ? say("Chưa nhớ quyền nào, nên mọi việc cần hỏi vẫn được hỏi.", "No permissions are remembered, so everything that needs asking is still asked.")
         : say(
             `Đang nhớ ${grants.length} quyền. Bấm “Thu hồi” để lần sau được hỏi lại.`,
             `${grants.length} remembered permission${grants.length === 1 ? "" : "s"}. Press "Revoke" to be asked again next time.`,
-          ),
+          )),
     card: card("policy", {
       title: say("Chế độ và quyền đã nhớ", "Mode and saved permissions"),
       ...(grants.length > shown.length

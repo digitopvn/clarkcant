@@ -962,3 +962,8 @@ describe("the window, widget and stop sentences", () => {
     expect(resolveAppIntent({ text: sentence, mintConfirmationToken: mint as never })).toMatchObject({ kind: "intent", intent: { kind } });
   });
 });
+
+it("does not set off the emergency stop for a sentence that writes \"đúng\"", () => {
+  expect(matchAppIntent("đúng tất cả việc đang chạy")).toBeUndefined();
+  expect(matchAppIntent("dừng tất cả việc đang chạy")).toMatchObject({ intent: { kind: "work.stop-all" } });
+});

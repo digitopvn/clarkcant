@@ -1166,6 +1166,8 @@ export function matchAppIntent(
   }
 
   const whole = wholeSentenceMatch(normalised);
+  // "Đúng tất cả việc đang chạy" reads as the stop once the marks are gone. Written with them, it is not one.
+  if (whole?.kind === "work.stop-all" && /(?:^|\s)(?:đúng|dùng)(?:\s|$)/u.test(text.normalize("NFC").toLowerCase())) return undefined;
   if (whole !== undefined) {
     // A notice action names which action and never which notice; the node fills that in (see the phrases above).
     return { kind: "intent", intent: { kind: whole.kind, ...(whole.noticeAction === undefined ? {} : { noticeAction: whole.noticeAction }) } };

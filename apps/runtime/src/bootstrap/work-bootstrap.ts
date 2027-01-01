@@ -6,7 +6,7 @@ import { withholdFromChildren } from "../child-env.ts";
 import { answerApprovalDecision, answerUncertain } from "../delegation-handlers.ts";
 import { releaseFollowUps } from "../coding-agents/follow-up.ts";
 import { interruptedAgentText, recoverCodingAgentRuns } from "../coding-agents/recovery.ts";
-import { createDurablePilot, durablePilotEnabled } from "../durable-pilot.ts";
+import { durablePilotEnabled } from "../durable-pilot-flag.ts";
 import { ownerHostText, ownerLocale } from "../host-text.ts";
 import { noticeText } from "../notice-text.ts";
 import { tryRecordNodeNotice } from "../notices.ts";
@@ -130,15 +130,6 @@ export function attachNodeWork(input: {
   });
   services.packageJobs = packageJobs;
 
-  if (durablePilotEnabled(input.env)) {
-    services.durablePilot = createDurablePilot({
-      coordination: { db: runtime.db, nodeId, now: () => nowInstant(), newId: services.conductor.newId },
-      principalId,
-      dataDir: runtime.dataDir,
-    });
-    process.stderr.write("background work runs on the Pi Durable pilot with a SCRIPTED model: its answers are not real (CC_DURABLE_PILOT=faux)\n");
-  }
-
   supervisor.addSource({
     kind: "command",
     list: () =>
@@ -182,6 +173,19 @@ export function attachNodeWork(input: {
   };
 }
 
+/** Give the node the Pi Durable pilot when it is switched on; off, its experimental packages are never loaded. */
+export async function attachDurablePilot(services: NodeServices, env: NodeJS.ProcessEnv): Promise<void> {
+  if (!durablePilotEnabled(env)) return;
+  const { createDurablePilot } = await import("../durable-pilot.ts");
+  const { runtime } = services;
+  services.durablePilot = createDurablePilot({
+    coordination: { db: runtime.db, nodeId: runtime.identity.nodeId, now: () => nowInstant(), newId: services.conductor.newId },
+    principalId: runtime.identity.ownerPrincipalId,
+    dataDir: runtime.dataDir,
+  });
+  process.stderr.write("background work runs on the Pi Durable pilot with a SCRIPTED model: its answers are not real (CC_DURABLE_PILOT=faux)\n");
+}
+
 /** Recover once after the runtime is wired, independently of installing process-wide work sources. */
 export function recoverNodeTasks(services: NodeServices, nodeBootId: string): WorkRecoveryReport {
   const { runtime } = services;
@@ -218,6 +222,8 @@ export function recoverNodeTasks(services: NodeServices, nodeBootId: string): Wo
     },
     ...(services.durablePilot === undefined ? {} : { durableOwns: (workId) => services.durablePilot?.owns(workId) === true }),
     resumeDurable: (run) => {
+      // Said as lost rather than continuing when it could only be refused or time out.
+      if (services.durablePilot?.resumable(run.workId) === false) return false;
       const started = startBackgroundWork(services, owner, () => nowInstant(), run.conversationId, run.requestText, {
         workId: run.workId,
         attempt: run.attempt,

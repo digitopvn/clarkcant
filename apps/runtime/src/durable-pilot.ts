@@ -17,6 +17,8 @@ import { WorkAbort } from "./work-supervisor.ts";
 export interface DurablePilot {
   /** Whether the Durable backend recorded itself as the owner of this work. */
   owns(workId: string): boolean;
+  /** Whether unfinished work could go on now: no stop is holding, the policy allows it and its time is not up. */
+  resumable(workId: string): boolean;
   /** Run, or continue, one piece of work and answer with what it said. */
   run(input: { workId: string; text: string; signal: AbortSignal }): Promise<string>;
   /** Record a stop for work that will not be run again: one taken out of the queue after it had started earlier. */
@@ -24,11 +26,7 @@ export interface DurablePilot {
   close(): Promise<void>;
 }
 
-export const DURABLE_PILOT_VARIABLE = "CC_DURABLE_PILOT";
-
-export function durablePilotEnabled(env: NodeJS.ProcessEnv): boolean {
-  return env[DURABLE_PILOT_VARIABLE] === "faux";
-}
+export { DURABLE_PILOT_VARIABLE, durablePilotEnabled } from "./durable-pilot-flag.ts";
 
 export function createDurablePilot(
   deps: {
@@ -68,10 +66,15 @@ export function createDurablePilot(
   const stop = async (workId: string): Promise<void> => {
     if (backend.owns(workId)) await backend.stop(workId);
   };
+  const release = (workId: string): Promise<void> => backend.release(workId).catch(() => undefined);
 
   return {
     owns: (workId) => backend.owns(workId),
-    stop,
+    resumable: (workId) => allowed(workId) && !backend.expired(workId),
+    async stop(workId) {
+      await stop(workId);
+      await release(workId);
+    },
 
     async run({ workId, text, signal }) {
       signal.throwIfAborted();
@@ -96,8 +99,9 @@ export function createDurablePilot(
         setWorkRunBackendRef(db, workId, await backend.reference(workId));
         return backend.result(workId);
       };
+      const running = work();
       try {
-        const result = await Promise.race([work(), aborted]);
+        const result = await Promise.race([running, aborted]);
         signal.throwIfAborted();
         const usage = await backend.usage(workId);
         const tokens = `${String(usage.inputTokens)} in, ${String(usage.outputTokens)} out`;
@@ -121,6 +125,11 @@ export function createDurablePilot(
         throw cause;
       } finally {
         signal.removeEventListener("abort", onAbort);
+        // Its storage is let go once nothing uses it. A shutdown leaves that to `close`, and does not wait here.
+        if (!signal.aborted || ends()) {
+          await running.catch(() => undefined);
+          await release(workId);
+        }
       }
     },
 

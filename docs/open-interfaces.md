@@ -403,7 +403,9 @@ the agent's `control_app`:
 The window and the host have three more. `window.orb` shrinks the desktop window to the Orb ("just show the icon").
 `widget.detach` presses Detach on the one detachable widget on screen ("pop the chart out into its own window"); with none
 or several it says so. `work.stop-all` is the emergency stop ("stop everything"): it is the person's alone, and agent
-sources and `control_app` cannot ask for it.
+sources and `control_app` cannot ask for it. Typed as a message from the person's own composer, the node performs the
+stop itself, answers with what it stopped and returns no `appIntent`; the same words from MCP, a relay or an API client
+are refused and stop nothing.
 
 The canvas intents:
 

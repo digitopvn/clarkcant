@@ -25,7 +25,7 @@ import type { ViewDescriptor } from "./model-turn.ts";
 import { fixtureGatesFromEnv, loadFixtureComposition } from "./bootstrap/fixtures.ts";
 import { createNodeModelTurn } from "./bootstrap/model-bootstrap.ts";
 import { createRuntimeWiring, wireRuntime } from "./bootstrap/runtime-bootstrap.ts";
-import { attachNodeWork } from "./bootstrap/work-bootstrap.ts";
+import { attachDurablePilot, attachNodeWork } from "./bootstrap/work-bootstrap.ts";
 import { startLeaseSweeper } from "./lease-sweeper.ts";
 import { startUnknownEffectNoticeSweep } from "./effect-notices.ts";
 import { dataCommand, pauseBeforeExit, restoreCommand, UPDATE_WITHOUT_BACKUP } from "./data-commands.ts";
@@ -316,6 +316,7 @@ async function main(): Promise<void> {
    * command is journaled and the first shell already has the node's keys withheld.
    */
   const work = attachNodeWork({ services, env: process.env, envLoaded: envFile.loaded });
+  await attachDurablePilot(services, process.env);
 
   /*
    * An in-process GitHub for product reports, only when its gate is on, so the report journey files somewhere that is

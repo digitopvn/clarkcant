@@ -2684,8 +2684,9 @@ hành động đó.
 **Giọng nói.** Một yêu cầu bằng lời nói tới cùng công cụ đó qua lượt của Clark trong phiên giọng nói. Một lần bấm
 bằng giọng nói vào hành động được cho phép, khớp theo nhãn trên widget đang mở, đi qua cùng đường `invokeWidgetAction`
 như công cụ: cùng schema đã khai báo, chính sách thực thi, sổ hiệu ứng, và nguồn gốc (`voice`, do người dùng yêu cầu).
-Sổ hiệu ứng và nhật ký kiểm toán ghi rằng chính người dùng yêu cầu bằng giọng nói. Giọng nói không hỏi thêm một lời
-“đồng ý” trước; chính sách thực thi quyết định một lần. Khi chính sách hỏi, thẻ của host và yêu cầu phê duyệt của nó
+Sổ hiệu ứng và nhật ký kiểm toán ghi rằng chính người dùng yêu cầu bằng giọng nói. Khi chính sách vẽ thẻ cho hành động, giọng nói
+không hỏi thêm một lời “đồng ý” trước; thẻ là cổng duy nhất. Khi chính sách sẽ chạy luôn mà không có thẻ và binding khai
+`requiresApproval`, giọng nói hỏi thành lời trước. Khi chính sách hỏi, thẻ của host và yêu cầu phê duyệt của nó
 được ghi cùng lúc, trước khi giọng nói báo điều đó. Người dùng trả lời thẻ ở đó bằng cách bấm, hoặc bằng lời “đồng ý”
 hay “không” mà giọng nói hỏi sau đó. Câu trả lời bằng lời đi qua cùng quyết định như một lần bấm, và lần bấm bằng giọng
 nói không bao giờ tự duyệt chính nó. Một câu chỉ quyết định thẻ khi mọi từ trong câu đều là từ

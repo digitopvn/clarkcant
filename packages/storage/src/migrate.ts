@@ -2809,8 +2809,9 @@ export const MIGRATIONS: readonly Migration[] = [
   {
     version: 68,
     name: "work_run_backend",
-    // Two columns an older build never reads. It knows no other backend, so it would treat such a run as its own: the
-    // runs concerned are read-only background work, and it closes the row, which nothing resumes after that.
+    // Two columns an older build never reads. It knows no other backend, so it treats an interrupted `pi-durable` run as
+    // its own and may run the request again from the start on the Pi backend, with a real model (Autonomous mode, under
+    // a day old, not yet re-run). That work is read-only, so the cost of a downgrade is the tokens.
     reversible: true,
     up(db) {
       db.exec(`

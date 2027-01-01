@@ -410,7 +410,8 @@ Mọi cách yêu cầu đều đi tới cùng một nhóm app intent, qua `POST 
 Cửa sổ và ứng dụng chủ có thêm ba ý định. `window.orb` thu cửa sổ desktop về Orb ("chỉ hiện biểu tượng").
 `widget.detach` bấm Tách trên widget tách được duy nhất đang hiện ("tách widget ra cửa sổ riêng"); không có hoặc có nhiều
 thì báo rõ. `work.stop-all` là dừng khẩn cấp ("dừng khẩn cấp"): chỉ người dùng gọi được, nguồn agent và `control_app`
-không gọi được.
+không gọi được. Khi người dùng gõ câu này trong ô soạn tin, node tự thực hiện lệnh dừng, trả lời đã dừng những gì và
+không trả về `appIntent`; cùng câu đó gửi từ MCP, relay hay một client API thì bị từ chối và không dừng gì.
 
 Các ý định của canvas:
 

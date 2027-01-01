@@ -34,6 +34,7 @@ import {
   requestApproval,
   saveActionBinding,
   writeRegisteredPreference,
+  setPreference,
 } from "@clarkcant/core";
 import { appendMessage, asJsonValue, latestMessages, payloadDigest, recordWidgetProposal } from "@clarkcant/storage";
 import { definitionDigest } from "@clarkcant/widget-host";
@@ -1221,25 +1222,25 @@ describe("a spoken press of an offered action", () => {
     expect(await services.widgetPerforms.wait(request.performId, 5_000)).toBe("no-surface");
   });
 
-  it("does not ask for a spoken yes before an offered action: the execution policy decides once", () => {
+  const offeredFor = (proposal: unknown, mode: "ask" | "autonomous") => {
+    setPreference({ db: services.runtime.db, now: services.conductor.now }, {
+      principalId: services.runtime.identity.ownerPrincipalId, key: "execution.policy", scope: "global", source: "user", value: { ...DEFAULT_EXECUTION_POLICY_CONFIG, mode },
+    });
     const placed = placeSheet();
     const binding = getActionBinding(services.conductor, placed.bindingId);
     if (binding === undefined) throw new Error("the binding should exist");
-    saveActionBinding(services.conductor, { ...binding, requiresApproval: true });
-    const offered = focusedSemanticView(services.conductor, placed.instanceId)?.availableActions.find((action) => action.actionBindingId === placed.bindingId);
-    expect(offered).toMatchObject({ requiresApproval: false });
-  });
+    saveActionBinding(services.conductor, { ...binding, ...(proposal === undefined ? {} : { proposal: proposal as typeof binding.proposal }), requiresApproval: true });
+    return focusedSemanticView(services.conductor, placed.instanceId)?.availableActions.find((action) => action.actionBindingId === placed.bindingId);
+  };
 
   it.each([
-    ["a capability call", { kind: "invoke" as const, capabilityRef: "cap.sheet@1", args: {} }, false],
-    ["an action no card follows", { kind: "view" as const, operation: "view.save" as const, args: {} }, true],
-  ])("leaves the spoken question only where no card can follow: %s", (_name, proposal, asks) => {
-    const placed = placeSheet();
-    const binding = getActionBinding(services.conductor, placed.bindingId);
-    if (binding === undefined) throw new Error("the binding should exist");
-    saveActionBinding(services.conductor, { ...binding, proposal: proposal as typeof binding.proposal, requiresApproval: true });
-    const offered = focusedSemanticView(services.conductor, placed.instanceId)?.availableActions.find((action) => action.actionBindingId === placed.bindingId);
-    expect(offered).toMatchObject({ requiresApproval: asks });
+    ["a perform a card follows", undefined, "ask", false],
+    ["a perform the policy runs at once", undefined, "autonomous", true],
+    ["a capability call a card follows", { kind: "invoke", capabilityRef: "cap.sheet@1", args: {} }, "ask", false],
+    ["a capability call the policy runs at once", { kind: "invoke", capabilityRef: "cap.sheet@1", args: {} }, "autonomous", true],
+    ["an action no card follows", { kind: "view", operation: "view.save", args: {} }, "ask", true],
+  ] as const)("asks aloud only where no card will: %s", (_name, proposal, mode, asks) => {
+    expect(offeredFor(proposal, mode)).toMatchObject({ requiresApproval: asks });
   });
 });
 
