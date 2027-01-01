@@ -26,6 +26,7 @@ import {
   runIdSchema,
 } from "@clarkcant/contracts";
 import {
+  abandonRun,
   acquireLease,
   emergencyStopActive,
   applyTaskEvent,
@@ -912,11 +913,29 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
    */
   const refuse = async (job: QueuedRun, reason: DispatchRefusal, ran = false): Promise<void> => {
     const refusal = dispatchRefusalMessage(reason);
-    const outcome = await runDispatchedTask(deps.conductor, {
-      taskId: job.taskId,
-      collectEvidence: async () => ({ kind: "exit-status", summary: refusal, verified: false }),
-    });
-    settle(job, outcome.outcome, refusal, ran, undefined, reason);
+    let outcome: Parameters<typeof settle>[1];
+    try {
+      ({ outcome } = await runDispatchedTask(deps.conductor, {
+        taskId: job.taskId,
+        collectEvidence: async () => ({ kind: "exit-status", summary: refusal, verified: false }),
+      }));
+    } catch (cause) {
+      // The settlement could not be written: the task is still ended, or it would read as running with no worker.
+      process.stderr.write(`tasks: could not record how ${job.taskId} ended (${cause instanceof Error ? cause.message : String(cause)})\n`);
+      let state: ReturnType<typeof abandonRun>;
+      try {
+        state = abandonRun(deps.conductor, job.taskId);
+      } catch {
+        // Storage cannot be written at all: the next boot ends the task, and this run is reported as uncertain.
+      }
+      outcome = state === "succeeded" || state === "failed" || state === "cancelled" ? state : "uncertain";
+    }
+    try {
+      settle(job, outcome, refusal, ran, undefined, reason);
+    } catch (cause) {
+      // Callers do not wait on a refusal, so a report that cannot be made must not go unhandled.
+      process.stderr.write(`tasks: could not report how ${job.taskId} ended (${cause instanceof Error ? cause.message : String(cause)})\n`);
+    }
   };
 
   const heldHere = (job: Waiting): boolean => [...active.values()].some((run) => run.exclusive === job.exclusive);
@@ -984,7 +1003,11 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       running += 1;
       // The next queued run is tracked before this one stops being: `drain` never sees a gap between them.
       void track(
-        runOne(next).finally(() => {
+        // A throw nothing inside the run caught still ends the task.
+        runOne(next).catch(async (cause: unknown) => {
+          if (!deps.conductor.db.isOpen) return;
+          await refuse(next, { code: "worker-failed", detail: cause instanceof Error ? cause.message : String(cause) });
+        }).finally(() => {
           running -= 1;
           pump();
           if (!closing) deps.onRunEnded?.();

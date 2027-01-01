@@ -28,6 +28,8 @@ function zoneWords(zone: string, locale: AppIntentLocale, instant?: Date): strin
       .find((entry) => entry.type === "timeZoneName")?.value;
   const name = part("longGeneric") ?? zone;
   const offset = instant === undefined ? undefined : part("shortOffset");
+  // A zone with no name of its own is named by its offset (`GMT+00:00`), which is said once, and zero offset as UTC.
+  if (/^GMT($|[+-])/u.test(name)) return name === "GMT" || name === "GMT+00:00" ? "UTC" : (offset ?? name);
   return offset === undefined || offset === name ? name : `${name}, ${offset}`;
 }
 

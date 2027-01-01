@@ -11,6 +11,7 @@ import {
   type ResourceRef,
   type TaskEvent,
   type TaskRecord,
+  type TaskState,
   capabilityRefSchema,
   checkGrant,
   dispositionOf,
@@ -18,6 +19,7 @@ import {
   peerEnvelopeSchema,
   reduceTask,
   taskStateSchema,
+  redactSecrets,
 } from "@clarkcant/contracts";
 
 import {
@@ -212,6 +214,14 @@ export function advanceResolving(
  * Evidence and success
  * ------------------------------------------------------------------ */
 
+const SUMMARY_MAX = evidenceSchema.shape.summary.maxLength ?? 1000;
+
+function fitSummary(summary: string): string {
+  if (summary.length <= SUMMARY_MAX) return summary;
+  // Never end on half of a surrogate pair.
+  return `${summary.slice(0, SUMMARY_MAX - 1).replace(/[\uD800-\uDBFF]$/u, "")}…`;
+}
+
 /**
  * Record evidence for a run.
  *
@@ -226,6 +236,9 @@ export function recordEvidence(
 ): { evidence: Evidence; blocked: EffectRecord | undefined } {
   const parsed = evidenceSchema.parse({
     ...input.evidence,
+    // A run's own words have no bound (a crashed worker's stderr), and a record refused for its length would leave the
+    // task unsettled. The start says what failed, so the end is what is cut.
+    summary: fitSummary(redactSecrets(input.evidence.summary)),
     observedAt: input.evidence.observedAt ?? deps.now(),
   });
 
@@ -256,6 +269,26 @@ export function recordEvidence(
   }
 
   return { evidence: parsed, blocked };
+}
+
+/**
+ * End a run whose settlement could not be written, so the task is never left `running` with nothing working on it.
+ * Records no evidence and never succeeds: an effect still unsettled makes it `uncertain`, a stop asked for is
+ * confirmed, anything else fails. Answers the state the task is left in.
+ */
+export function abandonRun(deps: TaskServiceDeps, taskId: string): TaskState | undefined {
+  const state = getTask(deps.db, taskId)?.state;
+  const unsettled = effectsForTask(deps.db, taskId).some(
+    (effect) => effect.state === "prepared" || effect.state === "submitted" || effect.state === "unknown",
+  );
+  if (state === "dispatched") applyTaskEvent(deps, taskId, "dispatch.timed_out");
+  else if (unsettled) applyTaskEvent(deps, taskId, "effect.unknown");
+  else if (state === "cancel_requested") applyTaskEvent(deps, taskId, "cancel.confirmed");
+  else if (state === "running" || state === "verifying") {
+    if (state === "running") applyTaskEvent(deps, taskId, "run.verifying");
+    applyTaskEvent(deps, taskId, "verify.failed");
+  }
+  return getTask(deps.db, taskId)?.state;
 }
 
 export type SuccessCheck =

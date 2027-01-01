@@ -112,6 +112,8 @@ interface Dispatched {
   bundles: ContextBundles | undefined;
   leaseHeld: boolean;
   launched: unknown[];
+  state: TaskRecord["state"] | undefined;
+  summaries: string[];
 }
 
 async function dispatch(
@@ -131,6 +133,10 @@ async function dispatch(
     recordsStart?: boolean;
     /** The launch refuses, as it does when no model the worker could start on may receive the task. */
     launchRefuses?: DataClass;
+    /** The worker process fails with this on its stderr. */
+    crash?: string;
+    /** No evidence can be written, as when storage refuses the row. */
+    evidenceUnwritable?: boolean;
   } = {},
 ): Promise<Dispatched> {
   const { conductor, task } = setup(goal, overrides.origin);
@@ -141,6 +147,9 @@ async function dispatch(
   }
   const instructionRoot = scratch ?? "";
   const db = conductor.db;
+  if (overrides.evidenceUnwritable === true) {
+    db.exec("CREATE TEMP TRIGGER no_evidence BEFORE INSERT ON evidence BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+  }
   const bundles = overrides.bundles === false ? undefined : createContextBundles({ db });
   let seen: WorkerProcessOptions | undefined;
   let settled = false;
@@ -198,6 +207,7 @@ async function dispatch(
       seen = options;
       // A worker process "exists" here, which is when the host writes which model it was started on.
       if (overrides.recordsStart === true) options.onChild?.({ pid: undefined } as ChildProcess);
+      if (overrides.crash !== undefined) throw new Error(overrides.crash);
       return emptyResult();
     },
   });
@@ -207,7 +217,9 @@ async function dispatch(
   const leaseHeld = db.prepare("SELECT COUNT(*) AS n FROM leases WHERE holder_task_id = ? AND released_at IS NULL").get(task.taskId) as {
     n: number;
   };
-  return { options: seen, settled, settledWith, bundles, leaseHeld: leaseHeld.n > 0, launched };
+  const state = getTask(db, task.taskId)?.state;
+  const summaries = (db.prepare("SELECT summary FROM evidence").all() as { summary: string }[]).map((row) => row.summary);
+  return { options: seen, settled, settledWith, bundles, leaseHeld: leaseHeld.n > 0, launched, state, summaries };
 }
 
 async function dispatchOnce(goal: string, overrides: { owner?: boolean; bundles?: boolean } = {}): Promise<WorkerProcessOptions> {
@@ -418,4 +430,33 @@ describe("a worker process reads its context over the host channel", () => {
     // Never offered, so the call never reached the host to be refused there.
     expect(outcome.result.record.evidence[0]?.summary).toContain("tool run_command is not active");
   }, 25_000);
+});
+
+describe("a run that fails", () => {
+  it("ends the task failed however long the worker's own words are", async () => {
+    const run = await dispatch(GOAL, { crash: `the worker could not run: ${"😀 stack frame ".repeat(300)}` });
+
+    expect(run.state).toBe("failed");
+    expect(run.settledWith).toMatchObject({ outcome: "failed" });
+    expect(run.leaseHeld).toBe(false);
+  });
+
+  it("keeps a credential the worker printed out of the task's record", async () => {
+    // Built at runtime so no token-shaped text sits in the repository.
+    const printed = ["ghp", "a1B2".repeat(9)].join("_");
+    const run = await dispatch(GOAL, { crash: `push refused for ${printed}` });
+
+    expect(run.summaries.join(" ")).toContain("push refused");
+    expect(run.summaries.join(" ")).not.toContain(printed);
+  });
+
+  it.each([
+    ["the worker fails", { crash: "boom" }],
+    ["the worker reports", {}],
+  ])("does not stay running when %s and no evidence can be written", async (_, how) => {
+    const run = await dispatch(GOAL, { ...how, evidenceUnwritable: true });
+
+    expect(run.state).toBe("failed");
+    expect(run.settledWith).toMatchObject({ outcome: "failed" });
+  });
 });
