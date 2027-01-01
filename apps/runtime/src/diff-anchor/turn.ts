@@ -12,7 +12,7 @@ import { codingAgentRunForTask, getTask } from "@clarkcant/storage";
 import { preferredAppIntentLocale } from "../app-intents.ts";
 import { codingAgentOf } from "../coding-agents/task-scope.ts";
 import type { MeantTurn } from "../scene-grounding/index.ts";
-import { anchoredLine, heldPointer, isStillAsked, readRevision, type HeldPointer, type PointerHost } from "./pointer.ts";
+import { anchoredLine, forgetReadBack, heldPointer, isStillAsked, noteReadBack, readBackStands, readRevision, type HeldPointer, type PointerHost } from "./pointer.ts";
 import { asksAboutLine, isBareStop, mentionsDiffLine, readLineAnswer } from "./words.ts";
 
 interface Around {
@@ -22,7 +22,12 @@ interface Around {
   text: string;
 }
 
-export type LineCheck = {
+export type LineCheck =
+  /** A yes to a read-back whose question is already over. */
+  | { state: "closed" }
+  | LineRead;
+
+type LineRead = {
   held: HeldPointer;
   at: string | undefined;
   /** The request this sentence answers the question about: a yes or a no to it. */
@@ -44,23 +49,28 @@ const AROUND = 3;
  *
  * Answers `undefined` at once, without reading anything, for every other sentence. A question Clark asked about the line
  * is closed here by whatever is said next, and answered only by a yes or a no that brings no file and follows the
- * read-back directly.
+ * read-back directly. A yes to a read-back that still stands on the screen but no longer waits is the host's to answer.
  */
 export function checkPointedLine(services: PointerHost, conversationId: string, text: string, withFiles: boolean): Promise<LineCheck> | undefined {
   const held = heldPointer(services, conversationId);
-  if (held === undefined) return undefined;
-  const { pending } = held;
-  delete held.pending;
-  if (pending !== undefined) {
+  const pending = held?.pending;
+  const answer = readLineAnswer(text);
+  if (held !== undefined && pending !== undefined) {
+    delete held.pending;
     if (withFiles || !isStillAsked(services, conversationId, pending)) delete held.heard;
-    else if (readLineAnswer(text) !== undefined) {
+    else if (answer !== undefined) {
+      forgetReadBack(services, conversationId);
       if (pending.until > Date.now()) return check(services, held).then((read) => ({ ...read, request: pending.sentence }));
       delete held.heard;
       return Promise.resolve({ held, at: held.line?.lineId, state: "expired" });
     } else if (isBareStop(text) && held.heard) held.heard = { ...held.heard, state: "declined" };
     else delete held.heard;
   }
-  if (!mentionsDiffLine(text)) return undefined;
+  const closedYes = answer === "yes" && readBackStands(services, conversationId);
+  // Anything else the person says moves on from the question. A word that stops something leaves the read-back standing.
+  if (!isBareStop(text)) forgetReadBack(services, conversationId);
+  if (closedYes) return Promise.resolve({ state: "closed" });
+  if (held === undefined || !mentionsDiffLine(text)) return undefined;
   if (!withFiles) return check(services, held);
   // A question with files is Clark's to read as it stands; a change to a line is not taken with them.
   if (asksAboutLine(text)) return undefined;
@@ -68,7 +78,7 @@ export function checkPointedLine(services: PointerHost, conversationId: string, 
   return Promise.resolve({ held, at: held.line?.lineId, state: "files" });
 }
 
-async function check(services: PointerHost, held: HeldPointer): Promise<LineCheck> {
+async function check(services: PointerHost, held: HeldPointer): Promise<LineRead> {
   const at = held.line?.lineId;
   const read = await readRevision(services, held.taskId, held.revision);
   if (read.status !== "available") return { held, at, state: read.status };
@@ -104,6 +114,7 @@ export function lineTurn(services: PointerHost, input: { conversationId: string;
   const { conversationId, text, check: read } = input;
   const locale = preferredAppIntentLocale(services.conductor, services.runtime.identity.ownerPrincipalId);
   const words = WORDS[locale];
+  if (read.state === "closed") return say(words.closed);
   if (read.state === "expired") return say(words.expired);
   if (read.state === "files") return say(words.withFiles);
   const held = heldPointer(services, conversationId);
@@ -129,6 +140,7 @@ export function lineTurn(services: PointerHost, input: { conversationId: string;
   const said = words.understood(read.line, quoted(read.line.text), sliceCodePoints(text, 300));
   held.pending = { sentence: text, said, until: Date.now() + ANSWER_MS };
   held.heard = { ...heard, state: "asking" };
+  noteReadBack(services, conversationId, said);
   return say(said);
 }
 
@@ -189,6 +201,7 @@ interface Words {
   leftAlone: string;
   moved: string;
   expired: string;
+  closed: string;
   withFiles: string;
   inBackground: string;
 }
@@ -204,6 +217,7 @@ const WORDS: Record<"vi" | "en", Words> = {
     leftAlone: "Được, tui không sửa gì. Bạn chỉ dòng khác nếu muốn.",
     moved: "Dòng được chỉ vừa đổi trong lúc tui đọc, nên tui chưa làm gì. Bạn nói lại giúp tui nhé.",
     expired: "Câu hỏi về dòng đó đã hết hạn nên tui chưa làm gì. Bạn nói lại yêu cầu về dòng này nhé.",
+    closed: "Tui chưa làm gì: câu hỏi về dòng đó đã đóng. Bạn nói lại yêu cầu nếu vẫn muốn sửa nhé.",
     withFiles: "Tui chưa làm gì: yêu cầu sửa một dòng không gửi kèm tệp được. Tệp vẫn ở ô soạn tin; bạn bỏ tệp ra rồi nói lại yêu cầu nhé. Nếu ý bạn là một dòng trong tệp thì đóng diff trước.",
     inBackground: "Tui chưa làm gì: yêu cầu sửa một dòng không chạy nền được. Bạn nói lại yêu cầu mà không gõ /background nhé. Nếu ý bạn không phải dòng trong diff thì đóng diff trước.",
   },
@@ -217,6 +231,7 @@ const WORDS: Record<"vi" | "en", Words> = {
     leftAlone: "OK, I have changed nothing. Point at another line if you like.",
     moved: "The line you were pointing at changed while I was reading, so I have not done anything. Please say it again.",
     expired: "That question about the line has expired, so I have not done anything. Please say the request about this line again.",
+    closed: "I have not done anything: that question about the line is closed. Say the request again if you still want the change.",
     withFiles: "I have not done anything: a request to change a line cannot come with files. Your files are still in the composer; take them off and say the request again. If you mean a line in one of the files, close the diff first.",
     inBackground: "I have not done anything: a request to change a line cannot run in the background. Say the request again without /background. If you do not mean a line of this diff, close the diff first.",
   },

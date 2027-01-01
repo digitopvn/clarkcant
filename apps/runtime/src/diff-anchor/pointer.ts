@@ -69,6 +69,28 @@ export function isStillAsked(services: Pick<PointerHost, "runtime">, conversatio
   return block?.type === "text" && block.content === pending.said;
 }
 
+/**
+ * The read-back a conversation was last asked with. It outlives the question: the sheet's No, closing the sheet, another
+ * press or a Stop end the wait without writing anything, so the read-back can still be the last thing on the screen.
+ */
+const readBacks = new WeakMap<Database, Map<string, string>>();
+
+export function noteReadBack(services: Pick<PointerHost, "runtime">, conversationId: string, said: string): void {
+  let found = readBacks.get(services.runtime.db);
+  if (found === undefined) readBacks.set(services.runtime.db, (found = new Map()));
+  found.set(conversationId, said);
+}
+
+export function forgetReadBack(services: Pick<PointerHost, "runtime">, conversationId: string): void {
+  readBacks.get(services.runtime.db)?.delete(conversationId);
+}
+
+/** Whether a read-back whose question is over is still the last thing in the conversation, so a yes would be to it. */
+export function readBackStands(services: Pick<PointerHost, "runtime">, conversationId: string): boolean {
+  const said = readBacks.get(services.runtime.db)?.get(conversationId);
+  return said !== undefined && isStillAsked(services, conversationId, { said });
+}
+
 function endQuestion(held: HeldPointer): void {
   if (held.pending === undefined) return;
   delete held.pending;

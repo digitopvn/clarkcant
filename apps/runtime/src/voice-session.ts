@@ -2147,7 +2147,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // command, and anything else reaches the agent with exactly those things beside it.
       const spoken = onset.spoken;
       // A line of an open diff was pointed at by hand, so it comes before anything read off the screen.
-      const onLine = onset.line && !projectMode && !reviewIntent && (!pickContextCurrent || onset.line.state === "files")
+      const onLine = onset.line && !projectMode && !reviewIntent && (!pickContextCurrent || onset.line.state === "files" || onset.line.state === "closed")
         ? options.diffLine?.meant({ conversationId: askIn, text, check: onset.line }) : undefined;
       // Files picked while speaking are not sent with a change to a line: nothing is done and they stay in the composer.
       if (pickContextCurrent && onLine?.kind === "say") return discardPicks(onLine.say);

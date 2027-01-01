@@ -22,7 +22,6 @@ const REFUSED_CHARACTER = /[^\t\n\r\u0020-\u007E\u00A0-\uD7FF\uE000-\uFFFD\u{100
 // XML's white space, which is less than JavaScript's `\s`.
 const S = "[ \\t\\r\\n]";
 const NAME = "[A-Za-z_][\\w.-]*(?::[A-Za-z_][\\w.-]*)?";
-const VALUE = `(?:"[^"<]*"|'[^'<]*')`;
 const quoted = (value: string): string => `(?:"${value}"|'${value}')`;
 
 const DECLARATION = new RegExp(
@@ -33,23 +32,21 @@ const DECLARATION = new RegExp(
 );
 const COMMENT = /<!--[\s\S]*?-->/uy;
 const CLOSE = new RegExp(`</(${NAME})${S}*>`, "uy");
-const OPEN = new RegExp(`<(${NAME})((?:${S}+${NAME}${S}*=${S}*${VALUE})*)${S}*(/?)>`, "uy");
-const ATTRIBUTE = new RegExp(`(${NAME})${S}*=${S}*(?:"([^"]*)"|'([^']*)')`, "gu");
+// A start tag is read in pieces: one pattern repeated over all its attributes runs out of stack on a long enough tag.
+const OPEN = new RegExp(`<(${NAME})`, "uy");
+const ATTRIBUTE = new RegExp(`${S}+(${NAME})${S}*=${S}*(?:"([^"<]*)"|'([^'<]*)')`, "uy");
+const OPEN_END = new RegExp(`${S}*(/?)>`, "uy");
+/** More than any element the studio editors write, and few enough to hold. */
+const ATTRIBUTES_MAX = 1_000;
 const WORDS = /[^<]+/uy;
 const BLANK = new RegExp(`^${S}*$`, "u");
 
-const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
-
-/** The attributes of one start tag, or undefined when a name repeats or a value holds another reference. */
-function attributesOf(source: string): Map<string, string> | undefined {
-  const attributes = new Map<string, string>();
-  for (const [, name = "", double, single] of source.matchAll(ATTRIBUTE)) {
-    const written = double ?? single ?? "";
-    if (attributes.has(name) || /&(?!(?:amp|lt|gt|quot|apos);)/u.test(written)) return undefined;
-    attributes.set(name, written.replace(/&(amp|lt|gt|quot|apos);/gu, (_, entity: string) => ENTITIES[entity] ?? ""));
-  }
-  return attributes;
-}
+/**
+ * The five references as the characters they stand for, `&amp;` last so what it yields is not read again. Plain string
+ * replacements: a callback for each of millions of references holds far more memory than the file.
+ */
+const decoded = (written: string): string =>
+  written.replace(/&lt;/gu, "<").replace(/&gt;/gu, ">").replace(/&quot;/gu, '"').replace(/&apos;/gu, "'").replace(/&amp;/gu, "&");
 
 /**
  * Whether `text` is one well-formed element tree in the plain spelling above, every element of which `accept` takes.
@@ -77,10 +74,17 @@ export function readStrictXml(text: string, options: { comments: boolean }, acce
     }
     const start = take(OPEN);
     if (start !== null) {
-      const [, name = "", source = "", selfClosing] = start;
-      const attributes = attributesOf(source);
-      // One root.
-      if (attributes === undefined || (open.length === 0 && rooted)) return false;
+      const name = start[1] ?? "";
+      const attributes = new Map<string, string>();
+      for (let one = take(ATTRIBUTE); one !== null; one = take(ATTRIBUTE)) {
+        const [, attribute = "", double, single] = one;
+        const written = double ?? single ?? "";
+        if (attributes.size === ATTRIBUTES_MAX || attributes.has(attribute) || /&(?!(?:amp|lt|gt|quot|apos);)/u.test(written)) return false;
+        attributes.set(attribute, decoded(written));
+      }
+      const selfClosing = take(OPEN_END)?.[1];
+      // The tag ends here or is not one, and there is one root.
+      if (selfClosing === undefined || (open.length === 0 && rooted)) return false;
       if (!accept({ name, attributes, parent: open.at(-1) })) return false;
       rooted = true;
       if (selfClosing !== "/") open.push(name);

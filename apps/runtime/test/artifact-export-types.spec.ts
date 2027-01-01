@@ -46,6 +46,18 @@ describe("an SVG a widget saves", () => {
     expect(performance.now() - started).toBeLessThan(2_000);
   });
 
+  it("reads each reference once", () => {
+    expect(takes(SVG, bytes(rect(`fill="url(&amp;quot;x)"`)))).toBe(false);
+    expect(takes(SVG, bytes(rect(`id="&amp;lt;a&gt;"`)))).toBe(true);
+  });
+
+  it("refuses a tag with more attributes than an editor writes, without running out of stack", () => {
+    const many = (count: number): Uint8Array => bytes(rect(Array.from({ length: count }, (_, at) => `data-a${at}=""`).join(" ")));
+    expect(takes(SVG, many(1_000))).toBe(true);
+    expect(takes(SVG, many(1_001))).toBe(false);
+    expect(takes(SVG, many(600_000))).toBe(false);
+  });
+
   it.each([
     // The declared encoding is honoured by what opens the file: here ESC ( B ends a "comment" the check still sees.
     ["ISO-2022-JP hiding a script", `<?xml version="1.0" encoding="ISO-2022-JP"?><svg ${NS}><!--${FAR}-${ESC}(B-><script>alert(1)</script><!-- --></svg>`],

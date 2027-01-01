@@ -234,6 +234,18 @@ describe("pointing at a line of an agent's diff", () => {
     });
   }
 
+  it("answers a yes itself once the sheet's No or closing the sheet has ended the question", async () => {
+    const { taskId, revision, lineId } = await worked();
+    for (const end of [() => point(taskId, revision, undefined), () => node.request("DELETE", ANCHOR, undefined, COMPOSER)]) {
+      await point(taskId, revision, lineId("return 2"));
+      await type("dòng này đổi thành 50");
+      await end();
+      await type("đúng");
+      expect(turns).toEqual([]);
+      expect(node.said()).toContain("đã đóng");
+    }
+  });
+
   it("takes no yes after a program's message, which may have been answered with another question", async () => {
     await asking();
     const sent = await node.request("POST", `/conversations/${conversationId}/messages`, { text: "Bản dựng đã xong." }, {});
