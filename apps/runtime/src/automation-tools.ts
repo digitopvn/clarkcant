@@ -361,7 +361,7 @@ function describePlaces(resources: readonly TaskResource[]): string {
     .join(", ");
 }
 
-function hasSecret(db: Database, principalId: string, name: string): boolean {
+export function hasSecret(db: Database, principalId: string, name: string): boolean {
   const metadata = getSecretMetadata(db, principalId, name);
   return metadata !== undefined && secretBackendFor(db, principalId, metadata.backend)?.has(metadata.backendRef) === true;
 }
@@ -468,10 +468,15 @@ function packageSignalSetup(deps: AutomationToolDeps, topic: string): string {
     return `No installed package yields ${topic}, so nothing will arrive for it. ` +
       (topics.length === 0 ? "No installed package declares a signal source." : `Installed topics: ${topics.join(", ")}.`);
   }
-  const { header, prefix } = source.document.verify;
+  const { header, prefix, timestamp } = source.document.verify;
+  const signed =
+    timestamp === undefined
+      ? "the exact body"
+      : `"${timestamp.signedPrefix}<time>${timestamp.separator}" followed by the exact body, where <time> is the Unix time in ` +
+        `seconds also sent as ${timestamp.header}`;
   const lines = [
     `The sender reaches this automation with POST ${PACKAGE_SIGNAL_PATH_PREFIX}${source.packageId}/${source.facetId} on this ` +
-      `node's public address, signed with the shared secret as ${header}: ${prefix}<hex HMAC-SHA256 of the exact body>.`,
+      `node's public address, signed with the shared secret as ${header}: ${prefix}<hex HMAC-SHA256 of ${signed}>.`,
   ];
   if (!hasSecret(deps.db, deps.principalId, source.secretName)) {
     lines.push(
