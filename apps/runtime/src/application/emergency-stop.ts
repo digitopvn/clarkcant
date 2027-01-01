@@ -4,6 +4,7 @@ import { appendAuditEvent, dropWaitingFollowUps } from "@clarkcant/storage";
 import type { Database } from "@clarkcant/storage";
 
 import { stopDashboardReview } from "../dashboard-review.ts";
+import { closeAllLineQuestions } from "../diff-anchor/pointer.ts";
 import { publishNodeEvent } from "../node-events.ts";
 import type { NodeServices } from "../services.ts";
 import { stopRunningCommands } from "../run-command.ts";
@@ -70,6 +71,7 @@ export async function emergencyStopNode(
   services: Pick<NodeServices, "runtime" | "conductor" | "turnControl" | "taskDispatch" | "terminals" | "serviceHost" | "memoryLearning">,
 ): Promise<EmergencyStopReport> {
   const { runtime } = services;
+  closeAllLineQuestions(services);
   const report = await performEmergencyStop({
     db: runtime.db,
     ownerPrincipalId: runtime.identity.ownerPrincipalId,

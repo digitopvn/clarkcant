@@ -152,6 +152,13 @@ test("a design canvas: Clark draws frames and a variant, the person edits with t
   await expect(page.locator("[data-artifact-prompt='notice']")).toContainText("Chọn giọng.png");
   expect(readFileSync(await file.path()).subarray(1, 4).toString()).toBe("PNG");
 
+  // The same frame as SVG: shapes, with its words still text.
+  await canvas.locator("[data-canvas-export-format]").selectOption("svg");
+  await canvas.locator("[data-canvas-export-frame]").click();
+  const vector = readFileSync(await (await saveFromHost(page)).path(), "utf8");
+  expect(vector.startsWith("<svg ")).toBe(true);
+  expect(vector).toContain("Chọn giọng đọc</tspan>");
+
   await reload(page);
   const again = frameOf(page);
   await expect(again.locator("[data-frame]")).toHaveCount(4, { timeout: 30_000 });
@@ -185,6 +192,8 @@ test("slides: Clark writes a deck, the person edits it with the keyboard, presen
   const title = deck.locator("[data-field='title']");
   await title.fill("Vì sao đổi");
   await title.press("Tab");
+  // Saving draws the panel again; the keyboard must stay on the field the Tab went to.
+  await expect(deck.locator("[data-field='body']")).toBeFocused();
   await expect(deck.getByRole("button", { name: "Trang 2: Vì sao đổi" })).toBeVisible();
   await expect(deck.locator("[data-deck-status]")).toHaveAttribute("data-deck-status", "saved");
   await shoot(page, "slides-editor");

@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import {
   ARTIFACT_CHUNK_BASE64_MAX,
+  ARTIFACT_EXPORT_TYPES,
   ARTIFACT_EXTENSIONS,
+  DOCX_MIME_TYPE,
+  validateArtifactCandidate,
   ARTIFACT_LIMITS,
   ARTIFACT_MIME_ALLOWLIST,
   ARTIFACT_REFUSAL_CODES,
@@ -364,5 +367,17 @@ describe("a file card that points at an artifact", () => {
     expect(readArtifactViewer("file", { name: "a.txt", artifactRef: { ...ref, name: "/home/me/a.txt" } })).toBeUndefined();
     expect(readArtifactViewer("file", { name: "a.txt", artifactRef: { artifactId: "art_abc123", path: "C:/a.txt" } })).toBeUndefined();
     expect(readArtifactViewer("file", { name: "a.txt", artifactRef: { ...ref, artifactId: "../../etc" } })).toBeUndefined();
+  });
+});
+describe("types a widget may make only to be saved", () => {
+  it("meets the same name, size and quota rules, and is in no list of types to attach or pick", () => {
+    for (const mime of ARTIFACT_EXPORT_TYPES) {
+      expect(ARTIFACT_MIME_ALLOWLIST).not.toContain(mime);
+      expect(validateArtifactCandidate({ filename: "kế hoạch", mime, sizeBytes: 1, usedBytes: 0 })).toMatchObject({ ok: true, mime });
+      expect(validateArtifactCandidate({ filename: "a/b", mime, sizeBytes: 1, usedBytes: 0 })).toMatchObject({ ok: false });
+    }
+    expect(artifactFileName("Kế hoạch", DOCX_MIME_TYPE)).toBe("Kế hoạch.docx");
+    expect(artifactFileName("poster.html", "image/svg+xml")).toBe("poster.svg");
+    expect(validateArtifactCandidate({ filename: "a", mime: "text/html", sizeBytes: 1, usedBytes: 0 })).toMatchObject({ ok: false });
   });
 });

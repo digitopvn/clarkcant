@@ -2175,6 +2175,20 @@ Kiểu đã ship là `WidgetAuthorApi` trong `packages/widget-sdk/src/index.ts`.
   không available. `actions.subscribe(handler)` được gọi khi điều đó thay đổi. Host chỉ gửi thông tin này cho binding
   có service phía sau, và chỉ khi câu trả lời thay đổi. Hãy vô hiệu hoá control đó và hiển thị lý do; phần còn lại của
   widget vẫn hoạt động.
+- `artifacts.create` nhận các kiểu của tệp đính kèm. Nó còn nhận hai kiểu chỉ có để lưu ra, tài liệu Word
+  (`application/vnd.openxmlformats-officedocument.wordprocessingml.document`) và hình SVG (`image/svg+xml`): tạo,
+  `finalize`, `export` rồi `discard`. Node kiểm tra byte của chúng, không bao giờ đính kèm vào cuộc trò chuyện, không đọc
+  cho Clark, và không phục vụ chúng để hiện ngay trong trang. Cả hai được kiểm tra chặt: cách viết khác thường sẽ bị
+  từ chối chứ không được diễn giải:
+  - SVG phải là hình tĩnh gồm các phần tử hình, đường, chữ và tô màu thông thường: hình có script, trình xử lý sự kiện,
+    style, liên kết hay thứ gì tải từ bên ngoài đều bị từ chối. Tệp là UTF-8 (khai báo XML không được ghi mã hoá khác),
+    không có ký tự điều khiển nào ngoài tab, xuống dòng và về đầu dòng, không có document type và không có CDATA. Giá
+    trị thuộc tính chỉ được gọi hàm màu, hàm biến đổi và `url(#…)`; mọi dấu `(` khác trong thuộc tính đều bị từ chối,
+    nên hãy đặt chữ tự do vào phần tử.
+  - Tài liệu Word chỉ được chứa những gì trình soạn tài liệu đi kèm ghi ra
+    ([`docx-static.ts`](../apps/runtime/src/docx-static.ts)): các mục lưu không nén; phần tài liệu, kiểu, danh sách,
+    thuộc tính lõi và ảnh biểu đồ PNG; quan hệ chỉ tới các phần đó; không có field, quan hệ ra ngoài, macro hay phần nào
+    khác. Tệp Word tạo bằng thư viện khác thường sẽ bị từ chối.
 - `locale.current()` là ngôn ngữ app đang hiển thị (`vi` hoặc `en`), đã có sẵn khi `lifecycle.onMount` chạy, và
   `locale.subscribe(handler)` theo dõi khi đổi mà không tải lại frame. Nó là `undefined` trên host không nói, nên hãy
   lùi về `navigator.language`. Host gửi nó dưới dạng `{ kind: "locale.changed", nonce, locale }` ngay trước `init` và
@@ -3923,7 +3937,9 @@ ngặt, nơi một trường lạ là lỗi chứ không phải định dạng m
 1. file index mà `CC_DIRECTORY_INDEX` trỏ tới, được đọc đúng như mô tả ở trên;
 2. từng feed marketplace hoặc catalog trong `CC_DIRECTORY_MARKETPLACES` (các URL HTTPS ngăn cách bằng dấu phẩy hoặc
    khoảng trắng; HTTP thường chỉ được dùng tới loopback của chính máy này), theo thứ tự đã ghi;
-3. feed của ClarkCant Marketplace chính thức, `https://marketplace.clarkcant.cc/api/v1/directory`, bật mặc định và
+3. các package đi kèm ClarkCant ([bundled-packages.ts](../packages/core/src/bundled-packages.ts)), đọc từ chính thư mục
+   của ứng dụng và tắt bằng `CC_BUILTIN_PACKAGES=off`;
+4. feed của ClarkCant Marketplace chính thức, `https://marketplace.clarkcant.cc/api/v1/directory`, bật mặc định và
    tắt bằng `CC_OFFICIAL_MARKETPLACE=off`.
 
 Source id của một feed tự cấu hình (`custom-<hash>`) chỉ được tính từ scheme, host và path, nên đổi token trong query
@@ -3964,7 +3980,21 @@ package id của nó cho nguồn sau:
 
 Một lần tìm trong lượt của người tham gia kênh không tải gì cả, chỉ đọc các bản sao node đang có.
 
-Khi không đọc được nguồn nào (ví dụ chỉ bật Marketplace chính thức và chưa lần nào kết nối được tới nó), directory là
+**Package đi kèm ClarkCant.** Các trình soạn đứng sau các loại Tài liệu, Bảng tính, Canvas thiết kế và Slide của thư
+viện ([§24.1](#241-trình-soạn-thảo-văn-bản), [§24.2](#242-bảng-tính), [§24.5](#245-studio)) là package bình thường nằm
+trong một danh sách đã được rà soát bên trong ứng dụng. Node cài từng package khi khởi động, không cần mạng, qua đúng
+đường cài đặt của mọi listing: tệp được chép vào snapshot và tính digest, execution policy được áp dụng, nên policy ở
+chế độ hỏi sẽ đưa câu hỏi vào inbox và câu trả lời "không" không bị hỏi lại. Package trong danh sách không được yêu cầu
+capability, quyền, declared reach hay package khác, và mọi facet phải là giao diện cách ly hoặc declarative, nên việc đi
+kèm không cấp thêm gì. Việc bạn làm với chúng được giữ nguyên:
+
+- Gỡ một package thì nó vẫn ở trạng thái đã gỡ sau khi khởi động lại và cập nhật. Khôi phục đưa nó trở lại cùng widget
+  và state.
+- Package bạn đã cài từ index hoặc feed của mình được để yên.
+- Cập nhật ClarkCant sẽ thay bản đã cài bằng bản đi kèm, widget giữ nguyên state. Không có rollback, vì ứng dụng chỉ giữ
+  bản nó đi kèm.
+
+Khi không đọc được nguồn nào (ví dụ đã tắt package đi kèm, chỉ bật Marketplace chính thức và chưa lần nào kết nối được tới nó), directory là
 `unreadable`. Lý do nêu tên từng nguồn, vì sao nó lỗi, và cách thiết lập một file index hoặc một catalog.
 
 Một feed ([marketplace-directory.ts](../packages/core/src/marketplace-directory.ts)) phục vụ các mục directory theo
@@ -4454,7 +4484,7 @@ nằm ở đâu. `clark widget init --template pure-ui` tạo một package mớ
 **Gói npm.** Ứng dụng được đóng gói thành **Quick Notes**, `@clarkcant/quick-notes` 1.0.0, có `package.json`, `LICENSE`
 Apache-2.0 và README riêng. `clark widget pack` tạo `dist/clarkcant-quick-notes-1.0.0.tgz`, và `publish` chuẩn bị
 directory entry npm ([§16](#16-developer-cli-target)). Gói **chưa được phát hành lên npm**: tài khoản phát hành phải sở
-hữu scope `@clarkcant` trước.
+hữu scope `@clarkcant` trước. Gói đi kèm ClarkCant, nên node cài nó mà không cần npm ([§18](#18-directory-metadata)).
 [reference-packages-npm-install.spec.ts](../apps/runtime/test/reference-packages-npm-install.spec.ts) đóng gói một bản
 sao bằng CLI, cài đúng archive đó qua `POST /packages/install` từ một registry cục bộ trả lời như npm, và từ chối một
 archive bị sửa.
@@ -4582,7 +4612,8 @@ bản. Mỗi phiên bản là một tệp được ghi qua `artifacts@1` và tr�
 node giữ và mọi lần ghi đều được kiểm tra theo revision mà nó được dựng từ đó. Widget cho phép `rewrite`, `write` và
 `comment` qua `actions.perform@1` ([§10.3](#103-hành-động-clark-thực-hiện-actionsperform1)): thay đổi của Clark được
 đánh dấu kèm lời cũ cho tới khi người dùng giữ hoặc hoàn tác, một bình luận không đổi chữ nào và không cấp quyền gì, và
-bình luận mà đoạn của nó không còn nữa sẽ báo là đã cũ. [README](../examples/reference-apps/text-editor/README.md#documents)
+bình luận mà đoạn của nó không còn nữa sẽ báo là đã cũ. Widget lưu bản PDF, Word, Markdown và văn bản qua hộp xuất của
+host, và chép một tệp CSV hay TSV người dùng chọn vào bài dưới dạng bảng hoặc biểu đồ. [README](../examples/reference-apps/text-editor/README.md#documents)
 của nó liệt kê các giới hạn, [document.spec.ts](../examples/reference-apps/text-editor/test/document.spec.ts) kiểm thử
 các quy tắc, và [artifact-docs.spec.ts](../apps/web/e2e/artifact-docs.spec.ts) là hành trình trên trình duyệt.
 
@@ -4593,10 +4624,11 @@ giao diện cách ly và không có service. Package cho thấy một widget là
 hạn, tự mô tả cho Clark và áp dụng một thay đổi do Clark chọn.
 
 **Gói npm.** Ứng dụng được đóng gói thành **CSV Explorer**, `@clarkcant/csv-explorer` 1.0.0, có `package.json`
-và các README riêng; package id vẫn là `com.example.spreadsheet`. `clark widget pack` tạo
+và các README riêng; package id vẫn là `com.clarkcant.reference.spreadsheet`. `clark widget pack` tạo
 `dist/clarkcant-csv-explorer-1.0.0.tgz`, và `publish` chuẩn bị directory entry npm. Gói **chưa được phát hành lên
 npm**: tài khoản phát hành phải sở hữu scope `@clarkcant` trước, và giấy phép đang chờ người bảo trì quyết định (các
-manifest khai báo Apache-2.0 trong khi tệp `LICENSE` chứa văn bản MIT). Cùng
+manifest khai báo Apache-2.0 trong khi tệp `LICENSE` chứa văn bản MIT). Gói đi kèm ClarkCant, và bản node cài có cả tệp
+`LICENSE` đó ([§18](#18-directory-metadata)). Cùng
 [bài test cài đặt](../apps/runtime/test/reference-packages-npm-install.spec.ts) như §24.1 kiểm tra gói này.
 
 - **Tệp.** CSV và TSV được nhập qua `api.artifacts.pick` ([§10.1](#101-tệp-theo-tham-chiếu-artifacts1)) và đọc theo
@@ -4649,8 +4681,12 @@ manifest khai báo Apache-2.0 trong khi tệp `LICENSE` chứa văn bản MIT). 
   còn đúng thứ Clark đã ghi, và mỗi lúc chỉ một lần điền chờ quyết định.
 - **Biểu đồ.** Nút "Biểu đồ" và hành động `chart` vẽ một thanh cho mỗi hàng từ số đã tính của một cột, đọc thẳng từ
   bảng, nên biểu đồ đổi theo bảng.
+- **Lọc.** Bộ lọc hàng theo một cột, chỉ đổi những gì đang hiện. Nó không đổi ô nào và không được lưu; Delete trên một
+  vùng chỉ xoá các hàng đang hiện, còn xuất tệp và biểu đồ vẫn đọc mọi hàng.
+- **Clark để ý.** Hành động `notice` (`{text, range?}`) đặt một ghi chú ngắn bằng lời của Clark cạnh bảng, kèm các ô
+  liên quan, cho tới khi người dùng bỏ qua. Widget không bao giờ tự viết ghi chú.
 - **Tài liệu ngữ nghĩa.** Vùng chọn dạng A1, một đoạn trích tối đa 12 hàng × 8 cột, công thức và giá trị của ô hiện tại,
-  kích thước bảng, tên và tiêu đề cột của các trang, và việc có lần điền nào đang chờ, vừa trong giới hạn ngữ nghĩa của
+  kích thước bảng, tên và tiêu đề cột của các trang, những hàng bộ lọc đang giữ lại, và việc có lần điền nào đang chờ, vừa trong giới hạn ngữ nghĩa của
   host nên không gì bị cắt.
 - **Định dạng qua Clark.** Nút "định dạng phần trăm" của widget bấm một binding `agent` có id được truyền qua prop
   `formatBinding` và ngữ cảnh là `selection` và `widget`. Lần bấm không gửi gì: host đọc vùng chọn từ tài liệu ngữ
@@ -4822,7 +4858,7 @@ chạy được container Linux.
 
 [`examples/reference-apps/studio`](../examples/reference-apps/studio) là một package có hai facet giao diện cách ly, một
 canvas thiết kế và một bài trình bày slide. Nó không khai báo service, quyền hay capability nào. Đọc nó khi cần một
-trình soạn mà tài liệu lớn hơn mức widget state cho phép.
+trình soạn mà tài liệu lớn hơn mức widget state cho phép. Package đi kèm ClarkCant ([§18](#18-directory-metadata)).
 
 - **Phiên bản là tệp.** [`widgets/shared/store.js`](../examples/reference-apps/studio/widgets/shared/store.js) ghi mỗi
   lần lưu thành một tệp JSON đã chốt qua `artifacts@1` ([§10.1](#101-files-by-reference-artifacts1)) và chỉ giữ tham
@@ -4834,11 +4870,10 @@ trình soạn mà tài liệu lớn hơn mức widget state cho phép.
 - **Phần của Clark.** Clark làm việc qua các hành động được cung cấp
   ([§10.3](#103-actions-clark-performs-actionsperform1)): khung, biến thể, lớp và bình luận trên canvas; trang và giao
   diện trong bài trình bày. Một biến thể có thể báo trước số lớp, và tiến độ hiển thị là số lớp đã tới.
-- **Xuất.** Canvas vẽ một khung hoặc một trang ra PNG. Bài trình bày vẽ từng slide lên canvas rồi ghi một PDF mà mỗi
+- **Xuất.** Canvas vẽ một khung hoặc một trang ra PNG, hoặc ghi chính các lớp đó thành SVG với chữ vẫn là chữ. Bài trình bày vẽ từng slide lên canvas rồi ghi một PDF mà mỗi
   trang là hình đó ([`pdf.js`](../examples/reference-apps/studio/widgets/slides/pdf.js)), nên không cần thư viện; vì vậy
   chữ trong PDF không chọn được. Nó còn xuất một slide ra PNG và cả bài ra Markdown. Mọi tệp đều đi qua hộp Lưu của
   host.
-- **Chưa có.** Không xuất SVG, vì `artifacts@1` không nhận kiểu đó.
 
 Kiểm thử: [design-core.spec.ts](../examples/reference-apps/studio/test/design-core.spec.ts) và
 [slides-core.spec.ts](../examples/reference-apps/studio/test/slides-core.spec.ts) cho các quy tắc,

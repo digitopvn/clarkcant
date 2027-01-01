@@ -2179,6 +2179,20 @@ The shipped types are `WidgetAuthorApi` in `packages/widget-sdk/src/index.ts`. W
   reason when it is not. `actions.subscribe(handler)` is called when that changes. The host sends it only for
   service-backed bindings, and only when the answer changed. Disable that control and show the reason; the rest of the
   widget keeps working.
+- `artifacts.create` takes the attachment types. It also takes two types that exist only to be saved, a Word document
+  (`application/vnd.openxmlformats-officedocument.wordprocessingml.document`) and an SVG drawing (`image/svg+xml`):
+  make one, `finalize` it, `export` it and `discard` it. The node checks their bytes, never attaches one to a
+  conversation or reads it for Clark, and never serves one to be shown in place. Both are checked strictly, and an
+  unusual spelling is refused rather than interpreted:
+  - An SVG must be a static drawing of the usual shape, path, text and paint elements: one with a script, an event
+    handler, a style, a link or anything loaded from outside is refused. It is UTF-8 (a declaration may name no other
+    encoding), with no control character other than tab, line feed and carriage return, no document type and no CDATA
+    section. Attribute values may call only colour functions, transform functions and `url(#…)`; any other `(` in an
+    attribute is refused, so put free text in elements.
+  - A Word document must hold only what the built-in document editor writes
+    ([`docx-static.ts`](../apps/runtime/src/docx-static.ts)): stored (uncompressed) entries; the document, styles, lists,
+    core properties and PNG chart pictures; relationships to those parts only; and no field, external relationship,
+    macro or other part. A Word file from another library is usually refused.
 - `locale.current()` is the language the app is shown in (`vi` or `en`), already set when `lifecycle.onMount` runs, and
   `locale.subscribe(handler)` follows a change without reloading the frame. It is `undefined` on a host that does not say,
   so fall back to `navigator.language`. The host sends it as `{ kind: "locale.changed", nonce, locale }` just before
@@ -3934,7 +3948,9 @@ where an unknown field is a mistake rather than a newer format.
 1. the index file `CC_DIRECTORY_INDEX` names, read exactly as above;
 2. each marketplace or catalog feed in `CC_DIRECTORY_MARKETPLACES` (HTTPS URLs separated by commas or spaces; plain
    HTTP only to this machine's loopback), in the order given;
-3. the official ClarkCant Marketplace feed, `https://marketplace.clarkcant.cc/api/v1/directory`, on by default and
+3. the packages that ship with ClarkCant ([bundled-packages.ts](../packages/core/src/bundled-packages.ts)), read from
+   the app's own folder and turned off with `CC_BUILTIN_PACKAGES=off`;
+4. the official ClarkCant Marketplace feed, `https://marketplace.clarkcant.cc/api/v1/directory`, on by default and
    turned off with `CC_OFFICIAL_MARKETPLACE=off`.
 
 A custom feed's source id (`custom-<hash>`) is taken from its scheme, host and path only, so changing a token in its
@@ -3978,7 +3994,20 @@ ids to a later one:
 
 A search made in a channel participant's turn fetches nothing and reads the copies the node already has.
 
-When no source can be read (for example, only the official Marketplace is on and it has never been reached), the
+**Packages that ship with ClarkCant.** The editors behind the library's Document, Spreadsheet, Design canvas and
+Slides kinds ([§24.1](#241-text-editor), [§24.2](#242-spreadsheet), [§24.5](#245-studio)) are ordinary packages on a
+reviewed list inside the app. A node installs each one when it starts, without the network, through the same install
+path as any listing: the files are copied into a snapshot and digested, and the execution policy applies, so a policy
+that asks puts the question in the inbox and a no is not asked again. A listed package may not request capabilities,
+permissions, declared reach or other packages, and every facet must be isolated UI or declarative, so shipping one
+grants nothing. What you do with them stays:
+
+- Uninstalling one keeps it uninstalled after restarts and updates. Restore brings it back with its widgets and state.
+- One you installed from your own index or a feed is left alone.
+- An update of ClarkCant replaces the installed copy with the one it ships, and widgets keep their state. Rolling back
+  is not offered, because the app holds only the copy it ships.
+
+When no source can be read (for example, built-in packages are off, only the official Marketplace is on and it has never been reached), the
 directory is `unreadable`. The reason names each source, says why it failed and says how to set up an index file or a
 catalog.
 
@@ -4465,7 +4494,8 @@ lives. `clark widget init --template pure-ui` starts a new package from a copy o
 **npm package.** It is packaged as **Quick Notes**, `@clarkcant/quick-notes` 1.0.0, with its own `package.json`,
 Apache-2.0 `LICENSE` and README. `clark widget pack` builds `dist/clarkcant-quick-notes-1.0.0.tgz`, and `publish`
 prepares the npm directory entry ([§16](#16-developer-cli-target)). It is **not published to npm yet**: the publishing
-account has to own the `@clarkcant` scope first.
+account has to own the `@clarkcant` scope first. It ships with ClarkCant, so a node installs it without npm
+([§18](#18-directory-metadata)).
 [reference-packages-npm-install.spec.ts](../apps/runtime/test/reference-packages-npm-install.spec.ts) packs a copy
 with the CLI, installs that archive through `POST /packages/install` from a local registry answering like npm's, and
 refuses a tampered archive.
@@ -4589,7 +4619,8 @@ Each version is a file written through `artifacts@1` and the state names the las
 and every write is checked against the revision it was built from. It offers `rewrite`, `write` and `comment` through
 `actions.perform@1` ([§10.3](#103-actions-clark-performs-actionsperform1)): a change Clark makes stays marked with the
 old words until the person keeps or undoes it, a comment changes no text and grants nothing, and a comment whose
-passage is gone says it is stale. Its [README](../examples/reference-apps/text-editor/README.md#documents) lists the
+passage is gone says it is stale. It saves PDF, Word, Markdown and text copies through the host's export prompt and
+copies a CSV or TSV the person picks into the text as a table or a chart. Its [README](../examples/reference-apps/text-editor/README.md#documents) lists the
 limits, [document.spec.ts](../examples/reference-apps/text-editor/test/document.spec.ts) tests the rules, and
 [artifact-docs.spec.ts](../apps/web/e2e/artifact-docs.spec.ts) is the browser journey.
 
@@ -4600,10 +4631,11 @@ isolated UI facet and no service. It shows a widget that works on a file, keeps 
 describes itself to Clark and applies a change Clark chose.
 
 **npm package.** It is packaged as **CSV Explorer**, `@clarkcant/csv-explorer` 1.0.0, with its own `package.json`
-and READMEs; its package id stays `com.example.spreadsheet`. `clark widget pack` builds
+and READMEs; its package id stays `com.clarkcant.reference.spreadsheet`. `clark widget pack` builds
 `dist/clarkcant-csv-explorer-1.0.0.tgz`, and `publish` prepares the npm directory entry. It is **not published to npm
 yet**: the publishing account has to own the `@clarkcant` scope first, and its licence is pending the maintainer's
-decision (the manifests declare Apache-2.0 while the `LICENSE` file holds MIT text). The same
+decision (the manifests declare Apache-2.0 while the `LICENSE` file holds MIT text). It ships with ClarkCant, with that
+`LICENSE` file in the copy a node installs ([§18](#18-directory-metadata)). The same
 [install test](../apps/runtime/test/reference-packages-npm-install.spec.ts) as §24.1 covers it.
 
 - **Files.** CSV and TSV come in through `api.artifacts.pick` ([§10.1](#101-files-by-reference-artifacts1)) and are
@@ -4655,8 +4687,12 @@ decision (the manifests declare Apache-2.0 while the `LICENSE` file holds MIT te
   restores only the cells that still hold what Clark wrote, and one fill waits at a time.
 - **Chart.** The "Chart" button and the offered `chart` action draw one bar per row from one column's computed numbers,
   read from the sheet, so the chart changes with it.
+- **Filter.** A view-only row filter on one column. It changes no cell and is not saved; Delete over a range clears only
+  the shown rows, and export and charts still read every row.
+- **What Clark noticed.** The offered `notice` action (`{text, range?}`) leaves one short note in Clark's words beside
+  the sheet, with the cells it is about, until the person dismisses it. The widget never writes one itself.
 - **Semantic document.** The selected A1 range, an excerpt of at most 12 rows by 8 columns, the active cell's formula
-  and value, the sheet's size, the sheets' names and headers and whether a fill waits, sized to fit the host's semantic
+  and value, the sheet's size, the sheets' names and headers, what a filter leaves shown and whether a fill waits, sized to fit the host's semantic
   limits so nothing is cut.
 - **Formatting through Clark.** The widget's "format as percent" button presses an `agent` binding whose id arrives
   as the `formatBinding` prop and whose context is `selection` and `widget`. The press sends nothing: the host reads
@@ -4829,7 +4865,7 @@ motion, with 44 px controls and a negative gain. It needs a container engine tha
 
 [`examples/reference-apps/studio`](../examples/reference-apps/studio) is one package with two isolated UI facets, a
 design canvas and a slide deck. It declares no service, no permissions and no capability. Read it for an editor whose
-document is larger than widget state allows.
+document is larger than widget state allows. It ships with ClarkCant ([§18](#18-directory-metadata)).
 
 - **Versions as files.** [`widgets/shared/store.js`](../examples/reference-apps/studio/widgets/shared/store.js) writes
   each save as a finalized JSON file through `artifacts@1` ([§10.1](#101-files-by-reference-artifacts1)) and keeps only
@@ -4841,11 +4877,10 @@ document is larger than widget state allows.
 - **Clark's part.** Clark acts through offered actions ([§10.3](#103-actions-clark-performs-actionsperform1)):
   frames, variants, layers and comments on the canvas; slides and the theme in the deck. A variant may announce how many
   layers it will have, and the progress shown is the count that has arrived.
-- **Export.** The canvas draws a frame or a page to PNG. The deck draws each slide on a canvas and writes a PDF whose
+- **Export.** The canvas draws a frame or a page to PNG, or writes the same layers as SVG with its words still text. The deck draws each slide on a canvas and writes a PDF whose
   pages are those pictures ([`pdf.js`](../examples/reference-apps/studio/widgets/slides/pdf.js)), so it needs no
   library; its text is therefore not selectable. It also exports one slide as PNG and the deck as Markdown. Every file
   goes through the host's Save As.
-- **Not offered.** SVG export is not offered, because `artifacts@1` does not accept that type.
 
 Tests: [design-core.spec.ts](../examples/reference-apps/studio/test/design-core.spec.ts) and
 [slides-core.spec.ts](../examples/reference-apps/studio/test/slides-core.spec.ts) for the rules,

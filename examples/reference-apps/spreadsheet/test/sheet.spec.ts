@@ -175,7 +175,7 @@ describe("the semantic document", () => {
     expect(doc.summary.length).toBeLessThanOrEqual(SEMANTIC_LIMITS.summary);
     const normalized = normalizeSemanticDoc({
       instanceId: "winst_sheet",
-      definitionId: "com.example.spreadsheet.main@1",
+      definitionId: "com.clarkcant.reference.spreadsheet.main@1",
       summary: doc.summary,
       values: doc.values,
       selectedIds: doc.selectedIds,

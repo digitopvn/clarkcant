@@ -787,6 +787,8 @@ export function ConversationComposerBar({
         The numbers are the newest turn's, so a turn that reported nothing cannot wipe what the last real
         one said.
       */}
+      {/* A layout that keeps the statusline folded away puts its control here, before the line it opens. */}
+      <div data-stage-slot="status" style={{ display: "contents" }} />
       <div className="cc-hint" data-statusline={error === undefined ? "true" : "false"}>
         {error === undefined ? (
           statuslineParts({

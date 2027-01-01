@@ -83,6 +83,20 @@ function described(page: Page, part: string): Promise<unknown> {
   );
 }
 
+/** The lines of a PDF's text layer, read through the map it gives from codes to characters. */
+function textLayer(pdf: Buffer): string {
+  const source = pdf.toString("latin1");
+  const characters = new Map<string, string>();
+  for (const block of source.matchAll(/beginbfchar\n([\s\S]*?)\nendbfchar/g)) {
+    for (const [, code, units] of (block[1] ?? "").matchAll(/<([0-9A-F]{4})> <([0-9A-F]+)>/g)) {
+      characters.set(code!, String.fromCharCode(...(units!.match(/.{4}/g) ?? []).map((unit) => Number.parseInt(unit, 16))));
+    }
+  }
+  return [...source.matchAll(/<([0-9A-F]+)> Tj/g)]
+    .map((line) => (line[1]?.match(/.{4}/g) ?? []).map((code) => characters.get(code) ?? "?").join(""))
+    .join("\n");
+}
+
 test("a document: Clark comments and rewrites a passage, Undo restores it, and it is saved as one library card", async ({ page }) => {
   await install("com.clarkcant.reference.text-editor");
   await open(page);
@@ -120,15 +134,55 @@ test("a document: Clark comments and rewrites a passage, Undo restores it, and i
   await expect(doc.locator("[data-block]").filter({ hasText: "Ghi chú thêm bằng tay." })).toBeVisible({ timeout: 20_000 });
   await expect(doc.locator("[data-comment]")).toHaveCount(1);
 
+  // A sheet the person picks goes in as a table that says where it came from, and can be drawn as a chart.
+  await doc.locator("[data-doc-insert-sheet]").click();
+  const pick = page.locator("[data-artifact-prompt='pick']");
+  await expect(pick).toBeVisible();
+  await pick.locator("input[type='file']").setInputFiles({
+    name: "chi-phí.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from('Nhà cung cấp,Chi phí\nGemini,"412,60"\nDeepSeek,"96,30"\n'),
+  });
+  await expect(doc.locator("table").filter({ hasText: "DeepSeek" })).toBeVisible({ timeout: 20_000 });
+  await expect(doc.locator("[data-block]").filter({ hasText: "Chép từ “chi-phí.csv”" })).toBeVisible();
+  await doc.locator("[data-block]").filter({ hasText: "DeepSeek" }).focus();
+  await doc.locator("[data-doc-chart-toggle]").press("Enter");
+  await expect(doc.locator("[data-doc-chart]")).toContainText("412,60");
+
   // Exporting goes through the host's Save As, which a browser answers with its own download.
-  await doc.locator("[data-doc-export-md]").click();
-  const prompt = page.locator("[data-artifact-prompt='export']");
-  await expect(prompt).toBeVisible();
-  const download = page.waitForEvent("download");
-  await prompt.locator("[data-artifact-save]").click();
-  const exported = readFileSync(await (await download).path(), "utf8");
-  expect(exported).toContain("# Kế hoạch ra mắt beta 0.9");
-  expect(exported).toContain("Ghi chú **thêm** bằng tay.");
+  const exportedAs = async (kind: "md" | "pdf" | "docx"): Promise<{ name: string; bytes: Buffer }> => {
+    await doc.locator("[data-doc-export]").click();
+    await doc.locator(`[data-doc-export-${kind}]`).click();
+    const prompt = page.locator("[data-artifact-prompt='export']");
+    await expect(prompt).toBeVisible({ timeout: 20_000 });
+    const download = page.waitForEvent("download");
+    const answered = page.waitForResponse((response) => response.url().endsWith("/export") && response.request().method() === "POST");
+    await prompt.locator("[data-artifact-save]").click();
+    const saved = await download;
+    // The name is read from what the node sent: a machine without a UTF-8 locale has Chromium call an accented one "download".
+    const disposition = (await answered).headers()["content-disposition"] ?? "";
+    await expect(prompt).toHaveCount(0);
+    return { name: decodeURIComponent(/filename\*=UTF-8''([^;]+)/u.exec(disposition)?.[1] ?? ""), bytes: readFileSync(await saved.path()) };
+  };
+  const markdown = (await exportedAs("md")).bytes.toString("utf8");
+  expect(markdown).toContain("# Kế hoạch ra mắt beta 0.9");
+  expect(markdown).toContain("Ghi chú **thêm** bằng tay.");
+  expect(markdown).toContain("```chart");
+
+  const pdf = await exportedAs("pdf");
+  expect(pdf.name).toMatch(/\.pdf$/);
+  expect(pdf.bytes.subarray(0, 5).toString()).toBe("%PDF-");
+  const words = textLayer(pdf.bytes);
+  expect(words).toContain("Kế hoạch ra mắt beta 0.9");
+  expect(words).toContain("Ghi chú thêm bằng tay.");
+  expect(words).toContain("412,60");
+
+  const word = await exportedAs("docx");
+  expect(word.name).toMatch(/\.docx$/);
+  // Its parts are stored as they are, so the text is in the file as written, beside the chart's picture.
+  expect(word.bytes.includes(Buffer.from("Ghi chú "))).toBe(true);
+  expect(word.bytes.includes(Buffer.from("Nhà cung cấp"))).toBe(true);
+  expect(word.bytes.includes(Buffer.from("word/media/chart1.png"))).toBe(true);
 
   // Each version is a file of its own on the node; the library shows the document, not its versions.
   await page.locator("[data-pin-live] [data-close-live]").click();
@@ -156,6 +210,32 @@ test("a document: Clark comments and rewrites a passage, Undo restores it, and i
   await expect(page.locator("[data-widget-instance]").first()).toBeInViewport({ timeout: 20_000 });
   await expect(page.locator("[data-open-live]").first()).toBeVisible();
   await expect(page.locator("[data-pin-id]")).toHaveCount(0);
+});
+
+test("a document: a sheet that would not fit is refused, and nothing at the end is lost", async ({ page }) => {
+  await install("com.clarkcant.reference.text-editor");
+  await open(page);
+  await say(page, "đặt tài liệu mẫu");
+  await expect(page.locator("[data-open-live]").last()).toBeVisible({ timeout: 30_000 });
+  await openLive(page);
+  const doc = frameOf(page);
+  await expect(doc.locator("[data-doc-save='saved']")).toBeVisible({ timeout: 20_000 });
+
+  const pick = page.locator("[data-artifact-prompt='pick']");
+  const choose = async (button: string, name: string, mimeType: string, content: string): Promise<void> => {
+    await doc.locator(button).click();
+    await expect(pick).toBeVisible();
+    await pick.locator("input[type='file']").setInputFiles({ name, mimeType, buffer: Buffer.from(content) });
+  };
+  // One block short of the most a document holds; a sheet goes in as two, its table and where it came from.
+  const paragraphs = Array.from({ length: 598 }, (_, at) => `Đoạn ${String(at + 1)}.`);
+  await choose("[data-doc-open]", "dài.md", "text/markdown", [...paragraphs, "Đoạn cuối."].join("\n\n"));
+  await expect(doc.locator("[data-block]")).toHaveCount(599, { timeout: 30_000 });
+  await choose("[data-doc-insert-sheet]", "chi-phí.csv", "text/csv", "Nhà cung cấp,Chi phí\nGemini,412\n");
+
+  await expect(doc.locator("[data-doc-status='refused']")).toContainText("600", { timeout: 20_000 });
+  await expect(doc.locator("[data-block]")).toHaveCount(599);
+  await expect(doc.locator("[data-block]").last()).toContainText("Đoạn cuối.");
 });
 
 test("a document: a save that another window got in front of keeps what was typed, to be saved again", async ({ page, context }) => {
@@ -239,11 +319,12 @@ test("on the stage, the library opens the chat where an earlier document is, fro
   await open(page);
   const shell = page.locator(".cc-shell");
   await expect(shell).toHaveAttribute("data-experience", "stage", { timeout: 15_000 });
-  const widget = page.locator("[data-widget-instance]");
+  const widget = page.locator('[data-widget-instance][data-widget-definition^="com.clarkcant.reference.text-editor.document"]');
   await say(page, "đặt tài liệu mẫu");
   await expect(widget).toHaveCount(1, { timeout: 30_000 });
-  // A later turn leaves the document behind the closed chat.
-  await say(page, "thử audio giả lập");
+  // A later turn that makes something else leaves the document behind the closed chat. Words alone would keep it on
+  // the stage.
+  await say(page, "đặt thẻ trạng thái");
   await expect(widget).toHaveCount(0, { timeout: 30_000 });
 
   await say(page, "/library");
@@ -262,9 +343,9 @@ test("on the stage, the library opens the chat where an earlier document is, fro
 });
 
 test("a spreadsheet: Clark fills a column from another sheet, the person undoes or keeps it, and it comes back", async ({ page }) => {
-  await install("com.example.spreadsheet");
+  await install("com.clarkcant.reference.spreadsheet");
   await open(page);
-  await say(page, "place widget com.example.spreadsheet.main@1");
+  await say(page, "place widget com.clarkcant.reference.spreadsheet.main@1");
   await expect(page.locator("[data-open-live]").last()).toBeVisible({ timeout: 30_000 });
   await openLive(page);
 
@@ -290,8 +371,11 @@ test("a spreadsheet: Clark fills a column from another sheet, the person undoes 
   await cell("C2").click();
   await selected;
 
+  // A filter left on would hide what Clark fills: it is closed so every filled cell can be kept or undone.
+  await sheet.locator("[data-sheet-filter-toggle]").click();
   await say(page, "điền cột này");
   await expect(sheet.locator("[data-sheet-fill]")).toBeVisible({ timeout: 30_000 });
+  await expect(sheet.locator("[data-sheet-filter]")).toBeHidden();
   await expect(cell("C2")).toHaveText("414");
   await expect(cell("C3")).toHaveText("84");
   await sheet.locator("[data-sheet-undo-fill]").click();
@@ -314,4 +398,53 @@ test("a spreadsheet: Clark fills a column from another sheet, the person undoes 
   await say(page, "/library");
   await expect(libraryItems(page)).toHaveCount(1, { timeout: 20_000 });
   await expect(libraryItems(page).first()).toHaveAttribute("data-library-kind", "spreadsheet");
+});
+
+test("a filtered sheet hides rows without touching them, and Clark's note beside it stays until dismissed", async ({ page }) => {
+  await install("com.clarkcant.reference.spreadsheet");
+  await open(page);
+  await say(page, "place widget com.clarkcant.reference.spreadsheet.main@1");
+  await expect(page.locator("[data-open-live]").last()).toBeVisible({ timeout: 30_000 });
+  await openLive(page);
+
+  const sheet = frameOf(page);
+  await expect(sheet.locator("#root[data-widget-ready='true']")).toBeVisible({ timeout: 20_000 });
+  const cell = (name: string) => sheet.locator(`.cell[data-cell='${name}']`);
+  for (const [name, value] of [["A1", "Tên"], ["B1", "Số"], ["A2", "An"], ["B2", "10"], ["A3", "Bình"], ["B3", "30"], ["A4", "Anh"], ["B4", "5"]] as const) {
+    await cell(name).click();
+    await page.keyboard.type(value);
+    await page.keyboard.press("Enter");
+  }
+
+  await cell("A2").click();
+  await sheet.locator("[data-sheet-filter-toggle]").click();
+  await expect(sheet.locator("[data-sheet-filter-text]")).toBeFocused();
+  await sheet.locator("[data-sheet-filter-text]").fill("an");
+  await expect(sheet.locator("[data-sheet-filter-count]")).toContainText("Đang hiện 2/3 hàng.");
+  await expect(cell("A3")).toHaveCount(0);
+
+  // The cursor steps over the hidden row, and Delete over a range leaves what is hidden as it was.
+  await cell("B2").click();
+  await page.keyboard.press("ArrowDown");
+  await expect(sheet.locator("[data-sheet-address]")).toHaveText("B4");
+  await cell("B2").click();
+  await page.keyboard.press("Shift+ArrowDown");
+  await page.keyboard.press("Delete");
+  await expect(cell("B2")).toHaveText("");
+  await expect(cell("B4")).toHaveText("");
+  await sheet.locator("[data-sheet-filter-text]").press("Escape");
+  await expect(sheet.locator("[data-sheet-filter]")).toBeHidden();
+  await expect(sheet.locator("[data-sheet-filter-toggle]")).toBeFocused();
+  await expect(cell("B3")).toHaveText("30");
+
+  await say(page, "ghi lại điều bạn để ý");
+  const note = sheet.locator("[data-sheet-noticed]");
+  await expect(note).toContainText("Fixture: hàng Bình lớn hơn hàng An", { timeout: 30_000 });
+  await note.locator("[data-sheet-noticed-show]").click();
+  await expect(sheet.locator("[data-sheet-address]")).toContainText("B2:B3");
+
+  await reload(page);
+  await expect(note).toContainText("Fixture: hàng Bình", { timeout: 30_000 });
+  await note.locator("[data-sheet-noticed-dismiss]").click();
+  await expect(note).toBeHidden();
 });

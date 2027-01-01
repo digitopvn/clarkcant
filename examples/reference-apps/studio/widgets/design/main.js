@@ -32,6 +32,7 @@ import {
   variantsOf,
 } from "./design-core.js";
 import { framesToPng } from "./paint.js";
+import { framesToSvg } from "./svg.js";
 import { TEXT } from "./text.js";
 
 const root = document.getElementById("root");
@@ -142,10 +143,18 @@ whenReady(root, (api) => {
 
   /* ------------------------------------------------------------ header */
 
-  async function exportPng(frames, name) {
+  /* What the two export buttons make; kept while the editor is open. */
+  let exportFormat = "png";
+
+  async function exportDrawing(frames, name) {
+    const format = exportFormat;
     try {
-      const bytes = await framesToPng(frames, boundsOf(frames));
-      const saved = await exportFile(api, bytes, "image/png", fileName(name, "png"));
+      const bounds = boundsOf(frames);
+      const bytes =
+        format === "svg"
+          ? new window.TextEncoder().encode(framesToSvg(frames, bounds, document.createElement("canvas").getContext("2d")))
+          : await framesToPng(frames, bounds);
+      const saved = await exportFile(api, bytes, format === "svg" ? "image/svg+xml" : "image/png", fileName(name, format));
       say(saved ? "exported" : "cancelled", saved ? t().exported : t().exportCancelled);
     } catch (error) {
       say("refused", t().refused(reasonOf(error)));
@@ -167,6 +176,12 @@ whenReady(root, (api) => {
     const open = doc.comments.filter((comment) => !comment.resolved).length;
     const selected = selection === undefined ? undefined : findItem(doc, selection)?.frame;
     const frame = selected ?? page().frames[0];
+    const format = element("select", { "data-canvas-export-format": true, "aria-label": t().exportFormat, disabled: readOnly() || frame === undefined },
+      element("option", { value: "png" }, "PNG"), element("option", { value: "svg" }, "SVG"));
+    format.value = exportFormat;
+    format.addEventListener("change", () => {
+      exportFormat = format.value;
+    });
     actions.replaceChildren(
       button(t().undo, () => void travel("undo"), { "data-canvas-undo": true, disabled: readOnly() || !store.canUndo() }),
       button(t().redo, () => void travel("redo"), { "data-canvas-redo": true, disabled: readOnly() || !store.canRedo() }),
@@ -175,12 +190,13 @@ whenReady(root, (api) => {
         render();
       }, { "data-canvas-comments": true, "aria-pressed": String(panel === "comments") }),
       button(t().present, () => startPresenting(frame), { "data-canvas-present": true, disabled: frame === undefined }),
+      format,
       button(t().exportFrame, () => {
         // As the frame is when pressed, which may be newer than when this button was drawn.
         const current = findItem(doc, frame.id)?.frame ?? frame;
-        void exportPng([current], `${title()} - ${current.name}`);
+        void exportDrawing([current], `${title()} - ${current.name}`);
       }, { "data-canvas-export-frame": true, disabled: readOnly() || frame === undefined }),
-      button(t().exportPage, () => void exportPng(page().frames, `${title()} - ${page().name}`), { "data-canvas-export-page": true, disabled: readOnly() || frame === undefined }),
+      button(t().exportPage, () => void exportDrawing(page().frames, `${title()} - ${page().name}`), { "data-canvas-export-page": true, disabled: readOnly() || frame === undefined }),
     );
   }
 
@@ -676,8 +692,9 @@ whenReady(root, (api) => {
       const next = dragged(event);
       dragging = undefined;
       const moved = Object.entries(next).some(([key, value]) => value !== ended.from[key]);
-      if (moved) change(ended.id, next);
-      else render();
+      if (moved) void change(ended.id, next);
+      // A drag brings no click to wait for, so what it changed is drawn now.
+      render();
     }
     dragging = undefined;
   });

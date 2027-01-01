@@ -15,6 +15,9 @@ import { afterEach, describe, expect, it } from "vitest";
  * outcome depended on whose machine ran it. The node is run for real and made to exit on a port it cannot bind, which
  * happens after the file would have been read; the startup line naming what was read is the observable. Where that
  * line is expected, the node is stopped once it appears; where it must be absent, the node is left to reach the bind.
+ *
+ * The packages the app ships are installed before the bind, so the same run shows where they came from: the file may
+ * turn them off and may not name another folder for them.
  */
 
 const MAIN = join(import.meta.dirname, "..", "src", "main.ts");
@@ -47,8 +50,9 @@ const TEST_TIMEOUT_MS = 30_000;
  */
 async function runNodeIn(cwd: string, args: string[], enough: (stderr: string) => boolean = () => false): Promise<string> {
   return await new Promise<string>((resolve, reject) => {
-    const env = { ...process.env };
+    const env: NodeJS.ProcessEnv = { ...process.env, CC_OFFICIAL_MARKETPLACE: "off" };
     delete env[PROBE];
+    delete env["CC_BUILTIN_PACKAGES"];
     const child = spawn(process.execPath, [MAIN, ...args], { cwd, env, stdio: ["ignore", "ignore", "pipe"] });
     let stderr = "";
     child.stderr.on("data", (chunk: Buffer) => {
@@ -70,12 +74,12 @@ async function runNodeIn(cwd: string, args: string[], enough: (stderr: string) =
   });
 }
 
-async function setup(): Promise<{ cwd: string; args: string[] }> {
+async function setup(more = ""): Promise<{ cwd: string; args: string[] }> {
   const cwd = mkdtempSync(join(tmpdir(), "cc-envfile-"));
   // Windows can hold the node's working directory after `close` (for seconds while the whole suite runs and the files
   // just written are being scanned), which fails the removal with EPERM; the retries back off for up to about 20s.
   cleanups.push(() => rm(cwd, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
-  writeFileSync(join(cwd, ".env"), `${PROBE}=from-file\n`);
+  writeFileSync(join(cwd, ".env"), `${PROBE}=from-file\n${more}`);
   const { port } = await holdPort();
   return { cwd, args: ["--data-dir", join(cwd, "data"), "--port", String(port), "--label", "env-file-flag"] };
 }
@@ -96,5 +100,24 @@ describe("the node's .env file", () => {
     // The node still got as far as the bind, so the absence below is the flag and not an earlier exit.
     expect(stderr).toMatch(/port|address|in use/i);
     expect(stderr).not.toContain(".env");
+  }, TEST_TIMEOUT_MS);
+
+  it("cannot point the built-in packages at another folder", async () => {
+    const { cwd, args } = await setup("CC_BUILTIN_PACKAGES=.\n");
+    const stderr = await runNodeIn(cwd, args);
+    expect(stderr).toContain("ignored CC_BUILTIN_PACKAGES");
+    expect(stderr).not.toMatch(/read \d+ variable.*CC_BUILTIN_PACKAGES/u);
+    // The app's own editors, not whatever the named folder held.
+    expect(stderr).toContain("built-in com.clarkcant.reference.text-editor: installed");
+    expect(stderr).not.toContain("not listed");
+  }, TEST_TIMEOUT_MS);
+
+  it("can turn the built-in packages off", async () => {
+    const { cwd, args } = await setup("CC_BUILTIN_PACKAGES=off\n");
+    const stderr = await runNodeIn(cwd, args);
+    expect(stderr).toMatch(/port|address|in use/i);
+    expect(stderr).toMatch(/read \d+ variable.*CC_BUILTIN_PACKAGES/u);
+    expect(stderr).not.toContain("ignored CC_BUILTIN_PACKAGES");
+    expect(stderr).not.toContain("built-in com.clarkcant");
   }, TEST_TIMEOUT_MS);
 });

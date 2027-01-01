@@ -122,7 +122,7 @@ describe("GET /library", () => {
 
   it("lists a file a widget finished, and a held widget of a recognised kind, but no other widget", async () => {
     const conversationId = await conversation();
-    const sheet = placeWidget(conversationId, "com.example.spreadsheet.main@1", "Ngân sách quý");
+    const sheet = placeWidget(conversationId, "com.clarkcant.reference.spreadsheet.main@1", "Ngân sách quý");
     const other = placeWidget(conversationId, TABLE.id, "Một bảng khác");
 
     const widget = `/conversations/${conversationId}/widgets/${other}/artifacts`;

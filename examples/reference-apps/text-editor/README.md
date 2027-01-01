@@ -54,12 +54,19 @@ outline, comments and versions. The library of what the person and Clark made op
   the version Clark read) and `comment` through `actions.perform@1`. Clark's change to the text is shown with the old
   words struck through until the person presses **Keep** or **Undo**; one change waits at a time, and nothing is
   applied to a passage that changed after Clark read it.
-- **Export and attach.** Markdown or plain text through the host's export prompt, or a copy put in the composer. There
-  is no PDF or Word export: the frame cannot print, and neither type is one the host's artifact broker accepts.
+- **Sheets and charts.** "Insert sheet" copies a CSV or TSV file the person picks into the document as a table, with a
+  line saying which file it came from and when. It is a copy, not a link: a later change to the file does not change
+  the document. A table with figures can be shown as a chart and back; the block stays a Markdown table inside a
+  `chart` fence. At most 40 rows and 8 columns are copied, and the status says when something was left out.
+- **Export and attach.** PDF, Word, Markdown or plain text through the host's export prompt, or a Markdown copy put in
+  the composer. The PDF is A4: each page is a picture painted by the browser, so any script reads as on screen, with
+  the same words over it as invisible text a reader can select and search. It stops at 100 pages. The Word file holds
+  headings, paragraphs, lists, tables and each chart as a picture followed by its figures. There is no share link.
 - **Props:** `title`, `locale` (`vi` or `en`, used where the host does not tell the widget the app's language) and
   `markdown` (up to 8,000 characters), which becomes the first version.
 
-The browser journey is `apps/web/e2e/artifact-docs.spec.ts`, and unit tests are in `test/document.spec.ts`.
+The browser journey is `apps/web/e2e/artifact-docs.spec.ts`, and unit tests are in `test/document.spec.ts` and
+`test/export.spec.ts`.
 
 ## Files
 
@@ -92,13 +99,15 @@ published, so no Marketplace lists it either. The source is
 
 - **What it asks for:** nothing. No network origin, no filesystem path, no microphone or camera, no requested
   capability and no lifecycle script. Files reach it only through the host's picker and export prompt.
-- **Platforms:** `darwin-arm64`, `linux-x64`, `win32-x64` and `web`, as `clarkcant.json` declares. Other targets
-  (Intel macOS, Linux on arm64) are not declared.
+- **Platforms:** macOS, Linux and Windows on x64 and arm64, and `web`, as `clarkcant.json` declares. Its widgets are
+  plain web pages with no native code.
 - **What the archive ships:** `clarkcant.json`, `widgets/`, the four `fixtures/` prop sets, this README and the
   licence. The tests stay in the repository.
 - **Build the archive:** `node packages/widget-cli/src/cli.ts widget pack examples/reference-apps/text-editor` writes
   `dist/clarkcant-quick-notes-1.0.0.tgz`, and `widget publish` prepares `dist/directory-entry.json`, which names that
   exact npm version and the archive's content digest. Neither command uploads anything, and `dist/` is not committed.
+- **It ships with ClarkCant:** a node installs it by itself when it first starts, so the steps below are only for a
+  copy you changed.
 - **Install it today:** put the entry `widget publish --source local` prepares in a JSON array, point the node's
   `CC_DIRECTORY_INDEX` at that file, and install it from Clark's directory search.
 - **Install it once published:** a node installs the exact npm version a directory entry names, and refuses the

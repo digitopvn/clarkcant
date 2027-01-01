@@ -61,6 +61,7 @@ import { capabilityInvokeDeps } from "../application/capability-invoke.ts";
 import { attachmentRefsForLastUserMessage } from "../attachments.ts";
 import { UNISOLATED_COMMANDS_KEY, writePolicyPreference } from "../autonomy-settings.ts";
 import { blobsDir, readBlob } from "../blobs.ts";
+import { DIFF_LINE_NOTE } from "../diff-anchor/turn.ts";
 import { composeMiniApp } from "../compose-mini-app.ts";
 import { createEditViewTool } from "../edit-view-tool.ts";
 import { sweepUnknownEffects } from "../effect-notices.ts";
@@ -375,7 +376,7 @@ export function controlAppFixtureCalls(text: string): Record<string, unknown>[] 
 const ASK_APPROVAL_INTENT = "Chạy lệnh thử.";
 
 /** The reference spreadsheet package, served from the browser suite's directory like the other fixture packages. */
-const SPREADSHEET_PACKAGE_ID = "com.example.spreadsheet";
+const SPREADSHEET_PACKAGE_ID = "com.clarkcant.reference.spreadsheet";
 
 /**
  * What the spreadsheet's format button asks Clark for. The spreadsheet applies only a reply that is exactly one line in
@@ -446,6 +447,21 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
         selected === null
           ? "Fixture: the host read no selection from the spreadsheet, so there is nothing to format."
           : `format: percent ${selected[1] ?? ""}`;
+      return { text: reply, block: { type: "text", format: "plain", content: reply, streaming: false } };
+    }
+
+    /*
+     * A sentence about a pointed-at line of a change. The reply quotes the line and the request from the turn's data,
+     * where the node put them after reading the diff, so a journey can see what reached the model. Nothing is edited.
+     */
+    if (input.note?.includes(DIFF_LINE_NOTE) === true) {
+      const data = input.dataAtStart?.() ?? input.data ?? "";
+      const { request, diffLine } = JSON.parse(data.slice(data.indexOf("{"), data.lastIndexOf("}") + 1)) as {
+        request?: string;
+        diffLine: { file: string; line: number; text: string };
+      };
+      const reply = `Fixture: nhận dòng ${String(diffLine.line)} của ${diffLine.file}: “${diffLine.text}”.` +
+        (request === undefined ? "" : ` Yêu cầu đã xác nhận: ${request}`);
       return { text: reply, block: { type: "text", format: "plain", content: reply, streaming: false } };
     }
 
@@ -2318,7 +2334,7 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
     if (placing !== null) {
       const widgetId = placing[1] ?? "";
       const scripted: Record<string, { props: Record<string, unknown>; buttons: Record<string, unknown>[] }> = {
-        "com.example.spreadsheet.main@1": {
+        "com.clarkcant.reference.spreadsheet.main@1": {
           props: { title: "Bảng tính (place_widget)", locale: "vi" },
           buttons: [{ prop: "formatBinding", label: "Định dạng vùng chọn thành phần trăm", intent: SPREADSHEET_FORMAT_INTENT, contextRefs: ["selection", "widget"] }],
         },
@@ -2361,9 +2377,11 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
      */
     const formatting = /^(?:format this as a percentage|định dạng phần trăm cho vùng này)$/iu.test(input.text.trim());
     const upper = /^(?:uppercase the selection|viết hoa đoạn đang chọn)$/iu.test(input.text.trim());
-    if (formatting || upper) {
+    // A sheet's "notice": the model's own words beside the grid, here a fixed sentence about two cells.
+    const noticing = /^(?:note what you notice|ghi lại điều bạn để ý)$/iu.test(input.text.trim());
+    if (formatting || upper || noticing) {
       const services = deps.services();
-      const wanted = formatting ? "format" : "replaceSelection";
+      const wanted = formatting ? "format" : noticing ? "notice" : "replaceSelection";
       const offered = conversationOfferedActions(services, input.conversationId);
       const spokenData = [input.data ?? "", input.dataAtStart?.() ?? ""].join("\n");
       const spokenBinding = new RegExp(`^- ${OFFERED_BINDING_KEY}(\\S+), action ${wanted}:`, "mu").exec(spokenData)?.[1];
@@ -2373,6 +2391,7 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
           : offered.find((entry) => entry.action === wanted);
       let performInput: Record<string, unknown> | undefined;
       if (target !== undefined && formatting) performInput = { format: "percent" };
+      if (target !== undefined && noticing) performInput = { text: "Fixture: hàng Bình lớn hơn hàng An (không phải model thật).", range: "B2:B3" };
       if (target !== undefined && upper) {
         const doc = conversationUiContext(services.conductor, input.conversationId).find((entry) => entry.doc.instanceId === target.instanceId)?.doc;
         const selected = doc?.values.selectedText;

@@ -91,19 +91,83 @@ export function resultsIn<M extends StageMessage>(messages: readonly M[], from: 
 }
 
 /**
- * The turn whose results the stage holds beside an open chat: the newest one that made anything, so a later question
- * does not clear the card it is about. Returns the empty range when nothing was made.
+ * What a turn made. It stays on the stage until a later turn makes something new, so a follow-up never clears the card
+ * it is about. Questions, approvals, command answers and host notices are part of the talk and go with their turn.
  */
-export function newestResultRange(messages: readonly StageMessage[]): readonly [number, number] {
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    if (resultsIn(messages, index, index + 1).length === 0) continue;
-    let from = index;
-    while (from > 0 && !sentByPerson(messages[from]!)) from -= 1;
-    let to = index + 1;
-    while (to < messages.length && !sentByPerson(messages[to]!)) to += 1;
-    return [from, to];
+const MADE_TYPES: ReadonlySet<string> = new Set([
+  "surface",
+  "artifact",
+  "attachment",
+  "code-diff-card",
+  "task-summary-card",
+  "task-progress-card",
+  "task-overview-card",
+  "marketplace-results",
+  "project-picker-card",
+  "changelog-card",
+]);
+
+function blockOf(result: StageResult): Block | undefined {
+  return result.message.blocks[result.blockIndex ?? 0];
+}
+
+function isMade(result: StageResult): boolean {
+  const type = blockOf(result)?.type;
+  return typeof type === "string" && MADE_TYPES.has(type);
+}
+
+/**
+ * The most results the stage holds; older ones stay in their rows. Loaded messages that hold nothing the person sent
+ * are all one turn, and without a bound the stage would lift every result in them.
+ */
+export const MOST_STAGE_RESULTS = 12;
+
+/**
+ * The results the stage holds, in the order they were made: those of the turn starting at `turnStart`; when it has made
+ * nothing yet, the ones the newest turn that made something left; and a question the person has just answered, while
+ * its answer is being handled.
+ */
+export function stageResults<M extends StageMessage>(
+  messages: readonly M[],
+  turnStart: number,
+  answeredQuestions: readonly string[] = [],
+): StageResult<M>[] {
+  const current = resultsIn(messages, turnStart, messages.length);
+  const kept: StageResult<M>[] = [];
+  if (!current.some(isMade)) {
+    let to = Math.min(turnStart, messages.length);
+    while (to > 0 && kept.length === 0) {
+      let from = to - 1;
+      while (from > 0 && !sentByPerson(messages[from]!)) from -= 1;
+      kept.push(...resultsIn(messages, from, to).filter(isMade));
+      to = from;
+    }
   }
-  return [0, 0];
+  const asked = turnStart < messages.length && sentByPerson(messages[turnStart]!) ? messages.slice(0, turnStart).findLastIndex(sentByPerson) : -1;
+  const answered =
+    asked < 0
+      ? []
+      : resultsIn(messages, asked, turnStart).filter((result) => {
+          const block = blockOf(result);
+          return (
+            (block?.type === "question-card" || block?.type === "form-card") &&
+            typeof block.questionId === "string" &&
+            answeredQuestions.includes(block.questionId)
+          );
+        });
+  const earlier = [...kept, ...answered.filter((result) => !kept.some((other) => other.key === result.key))];
+  const at = new Map(messages.map((message, index) => [message.messageId, index]));
+  earlier.sort((a, b) => at.get(a.message.messageId)! - at.get(b.message.messageId)! || (a.blockIndex ?? 0) - (b.blockIndex ?? 0));
+  return [...earlier, ...current].slice(-MOST_STAGE_RESULTS);
+}
+
+/** A message from an earlier turn, down to the results it left on the stage. */
+export function onlyResults<M extends StageMessage>(message: M, keys: ReadonlySet<string>): M {
+  if (keys.has(message.messageId)) return message;
+  return {
+    ...message,
+    blocks: message.blocks.map((block, blockIndex) => (keys.has(`${message.messageId}#${String(blockIndex)}`) ? block : { type: LIFTED_BLOCK })),
+  };
 }
 
 export type StepStatus = "running" | "done" | "failed";

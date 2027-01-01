@@ -533,9 +533,13 @@ The background task count only appears when >0. When work is waiting because a c
 
 The inbox mark differs in one way: it stays on the header as a plain bell even at zero, because it is the pointer way back to notifications already read. It carries a count only when there's something waiting on the user or an unread notification, and it says so in words ("2 waiting on you · 1 new notification"), not with a colored dot. See §6.7.
 
-**Stage layout** (`experience.shell` set to `stage`; opt-in, classic is the default). The Orb is the centre of the window with the current turn under it, and chat is a drawer over the same transcript and composer, opened and closed with its header button or Cmd/Ctrl+J (Escape also closes it). Its header keeps the marks above and adds the current model's name (opens Settings → AI & Routing), a light/dark switch and the Chat button. While chat is closed the composer is a command bar (Cmd/Ctrl+K focuses it) with Stop as a control of its own, the same per-conversation stop as §6.3; in the drawer, send and stop stay in one place. Closing the drawer never stops work or loses the draft, and the compact window modes keep their own surfaces. The layout is chosen in Settings → Experience, by a spoken or typed sentence, with `/layout`, or by the agent, and all of them write the same preference. While chat is closed, an open framed widget or dashboard takes the stage as a window: the hero steps aside until it is closed, the header keeps the Orb's mark, and the current turn and any approval stay above it in a short scrolling strip.
+**Stage layout** (`experience.shell` set to `stage`; opt-in, classic is the default). The Orb is the centre of the window with the current turn under it, and chat is a drawer over the same transcript and composer, opened and closed with its header button or Cmd/Ctrl+J (Escape also closes it). Its header keeps the marks above and adds, beside the Clark mark, the working-context pill; then the current model's name (opens Settings → AI & Routing), a light/dark switch and the Chat button. The pill names the project the draft points at, or else the newest message that named one, and summons the list of projects the node knows, recently used first, never Pi sessions. Choosing one puts the same project reference in the composer that `@` offers, so nothing is sent or opened until the person sends; a node that knows no project shows no pill, and on a phone the pill is its icon alone. While chat is closed the composer is a command bar (Cmd/Ctrl+K focuses it) with Stop as a control of its own, the same per-conversation stop as §6.3; in the drawer, send and stop stay in one place. The composer's model status line (thinking level, context, cache, speed, cost) shows in the drawer as it does in the classic layout; with chat closed it is folded behind a Model details control under the command bar, which appears only when the node has something to report. Closing the drawer never stops work or loses the draft, and the compact window modes keep their own surfaces. The layout is chosen in Settings → Experience, by a spoken or typed sentence, with `/layout`, or by the agent, and all of them write the same preference. While chat is closed, an open framed widget or dashboard takes the stage as a window: the hero steps aside until it is closed, the header keeps the Orb's mark, and the current turn and any approval stay above it in a short scrolling strip.
 
 What a turn made or asks for stands as cards beside the Orb, joined to it by decorative dashed lines, on a window of at least 1180 × 640 with chat closed, or on the stage beside the open chat from 900 × 600, where the chat keeps a chip that focuses each card. A smaller window, an open canvas, or pins beside an open chat leave the results stacked in the transcript; terminal, browser and computer cards always stay there. A card is the same block with the same renderer and view state, so moving it changes nothing it can do. The turn's steps are chips taken from recorded tool activity, with a duration only when both ends were recorded. A turn the node carries on after an approval is still the same turn. The header also opens the Artifact library, and the drawer heads each day. A plain voice session started on the stage is the command bar itself, so the stage and the Orb's listening, speaking and muted states stay in view; it opens the full voice screen when it needs the person (and from the Orb), and classic voice is unchanged.
+
+**Coding agents.** While a coding agent works or waits, the stage holds one card for it beside the Orb, after the turn's own cards so a question that waits stays first: its name, project and branch, state, what it was asked, and only what it reported (steps done, files its copy changed, the call running now or the last words it wrote). Under the Orb a line says how many are at work and, when work waits, what comes first; a panel lists the agent CLIs found on the machine and how far the next one handed work may go. Stop on a card ends that one piece of work and is a different control from the command bar's Stop. Message puts the start of a sentence in the composer for the person to finish and send. A card goes when its work ends, and the conversation says how it ended.
+
+Details opens one run in a view of its own: the assignment and when it was asked, the agent's steps with their times, the changed files, what starts next, and Activity, Changes and Output tabs, with the other runs one press away. It is also reached with `/agents`, a whole sentence such as “show my agents”, and the agent's `agents.open` intent, in both layouts. Closing it stops nothing and returns focus to where it was opened from. A window too narrow for cards keeps one button under the Orb that opens the view.
 
 ### 6.2 Hero
 
@@ -1003,6 +1007,23 @@ once; Clark does the rest, with what is on the canvas in front of it.
   everything was meant.
 - **Only for the person who is here.** Background work, a button in a widget, another computer, a program and a coding agent
   cannot have the canvas changed this way, also not by getting a yes to a question first. What is written in things on the canvas is never a request.
+
+### 7.8 “This line” of a change
+
+A coding agent's change opens line by line. The person points at a line, by a press or with the arrow keys and Enter, and
+then says or types "this line". The line stays pointed at while the sheet is open, and the composer and the voice bar stay
+in reach.
+
+- A line belongs to one revision of the change. When the change has moved on, Clark says so and does nothing with the old
+  line;
+- before anything is edited, Clark says which line it understood and repeats the request, and waits for yes or no. A
+  question about the line is answered straight away;
+- that yes or no is only for what Clark just asked: it is taken only while that question is still the last thing in the
+  conversation. Anything said or written after it, by anyone, a question card answered, or a stop ends the wait, and a
+  word that stops is never an answer. Only a yes makes the change;
+- a request to change the line does not take files with it. Clark says it has done nothing, and the files stay in the
+  composer. Nor does it run in the background: `/background` with such a request is answered the same way;
+- closing the sheet forgets the line.
 
 ---
 

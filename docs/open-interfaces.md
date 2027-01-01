@@ -110,7 +110,7 @@ The core of the stable surface is:
 | GET | `/automations` | – the standing requests set up in conversation, each with its recent runs |
 | POST | `/automations/{intentId}/state` | `{ state: active \| paused \| removed }` – person only |
 | GET | `/suggestions?language=vi\|en` | – what to offer on the start screen, written in `language`, or in the saved interface language without it |
-| GET | `/composer/suggestions?trigger=/\|@&q=&conversationId=` | – what the composer offers after `/` or `@` |
+| GET | `/composer/suggestions?trigger=/\|@&q=&conversationId=&kind=project` | – what the composer offers after `/` or `@` |
 | POST | `/stop` | – emergency stop |
 
 An automation in `GET /automations` may carry `schedule.calendar` (`rrule`, `timezone`, `startAt`, `endAt`, `misfire`) and `envelope` (`resources`, `allowedEffects`, `executor.nodeIds`, `deliveryTargets` of kind `inbox` or `channel`, and `connections` for the latter): see [system-architecture.md](system-architecture.md).
@@ -570,6 +570,39 @@ thing's revision, and a square of a thing that changed is refused like any other
 thing shows several pictures, the label names the one the squares are on, and they go when another takes its place. "Ô 5" and "square 5" are read as
 numbers only while squares are up. Clark gets the thing with `onlyPart`, that rectangle and the size it is measured in.
 [`context-lens.ts`](../packages/contracts/src/context-lens.ts) owns the notation.
+
+### This line of a change
+
+In the line-by-line view of an agent's change, a person points at one line and says or types "this line". The shapes are
+in [`diff-anchor.ts`](../packages/contracts/src/diff-anchor.ts). The routes are the person's own: requests marked
+`cli-api`, `mcp` or `relay` get `403 PERSON_ONLY`.
+
+- `POST /conversations/{id}/diff-anchor` with `{version: 1, binding, headSha, digest, taskId, lineId?}` says which change
+  is open and, with `lineId`, which of its lines is pointed at. An id is `patchLineId(digest, path, line)`. The node reads
+  the patch of that revision itself, through the same checks as `selected-patch`, and keeps the line it finds there.
+  `anchored` returns that line with its text; `watching` means no line was named; `changed` means the change is another
+  revision now, and `no-line` that this one has no such line. `changed`, `no-line` and `unavailable` drop what was held.
+  Text sent by a client is refused with the other extra fields (`400`).
+- `GET` returns the held `line` and what became of the last sentence about it (`heard`: `asking`, `sent`, `declined`,
+  `stale`, `unavailable` or `expired`). `asking` is reported only while a yes would still be taken. `DELETE` forgets both.
+  They are kept in the node's memory for ten minutes at most.
+- While a change is open, a typed or spoken sentence that says "this line" is checked against the change as it is then.
+  Only a sentence that is plainly one of a few whole questions ("what does this line do?", "giải thích dòng này") reaches
+  the model turn at once, with the line in its data. Every other sentence is taken for a request: it is repeated back with
+  the line first and reaches the turn only after "yes"; "no" changes nothing. The "yes" is taken only while that
+  read-back is still the last message of the conversation: anything written after it, by a person, a program, a channel,
+  a widget or Clark itself, ends the wait, since it may ask something else. So do a command, a message with files,
+  answering a question or approval card, `POST /conversations/{id}/stop` and the emergency stop (`POST /stop`). A word that stops
+  something ("stop", "cancel", "thôi") is never an answer and stops what it would otherwise stop. After two minutes a
+  late "yes" or "no" is answered by the host, which says the question has expired. When the wait ended without anything
+  being written (the sheet's "No" or closing it, another line, a Stop), a "yes" right after the read-back is answered by
+  the host too, which says the question is no longer waiting. The node keeps the read-back in memory only, so this does not hold
+  across a restart. A change that has moved on is refused
+  with that reason.
+- A request to change the line that comes with files, attached to a typed message or picked while speaking, is not taken:
+  the host says nothing was done, and the files stay in the composer. A whole question about the line sent with files is
+  an ordinary turn. A change to the line sent as `/background …`, with files or without, is not taken either: a
+  background run carries only words, so the host says nothing was done.
 
 ### Reading a long conversation
 
@@ -1620,7 +1653,8 @@ reading, running or changing anything it names still goes through the node's usu
 services, conversations (by title, or by the start of the first message when the title is the clients' placeholder) and
 background work after `@`; one directory of a project after `@<project>/`. At most 8 rows, ranked exact, then prefix,
 then substring, then by kind (commands, skills; or projects, services, conversations, work), recently used first, with
-diacritics optional when typing. With nothing typed after `/` or `@`, each kind gets its share of the rows, and a share
+diacritics optional when typing. `kind=project` after `@` lists the projects alone, at most 20, for the stage header's
+project list. With nothing typed after `/` or `@`, each kind gets its share of the rows, and a share
 one kind cannot fill goes to the others, so a bare `/` always lists skills however many commands there are. A skill is
 written into the draft as `/<name>`, or as `/skill:<name>` when `/<name>` would be read as one of the node's slash
 commands, so a message that carries a skill named `new` is that skill and never the `/new` command; `/skill:` typed
@@ -1700,6 +1734,10 @@ reports a command's output only when it ends and no exit code. A `restricted` Cl
 or keep a list of steps, so it reports neither, and some of its models keep no list in any posture. An unknown
 run is `404 RUN_NOT_FOUND`, and a bad query `400 INVALID_SCHEMA`. Runs and what they reported are deleted with their
 conversation.
+
+The app draws these two routes and `GET /work` as one card per agent on the stage, and as a view of one run. The view
+opens for `/agents`, for a whole sentence such as “show my agents”, and for the `agents.open` app intent, which the
+agent's `control_app` can ask for. Stop there is `POST /work/{taskId}/cancel`, one piece of work at a time.
 
 `GET /coding-agents/copies` lists the working copies those agents left on the node's machine, last changed first:
 `{ copies, omitted }`, at most 200. Each has `copyId`, `project`, `path`, `inUse`, `bytes` (at least that many when
@@ -1974,13 +2012,13 @@ percent-encoded UTF-8 in `filename*`. Bidi controls are dropped from both, a per
 name, and a name longer than 120 characters is shortened before its extension, which is always kept.
 
 **Where listings come from.** The directory a node searches and installs from is composed of sources: the index
-file `CC_DIRECTORY_INDEX` names, each feed in `CC_DIRECTORY_MARKETPLACES`, and the official ClarkCant Marketplace
-(on unless `CC_OFFICIAL_MARKETPLACE=off`); precedence, refresh and the feed format are in
+file `CC_DIRECTORY_INDEX` names, each feed in `CC_DIRECTORY_MARKETPLACES`, the packages that ship with the app (on
+unless `CC_BUILTIN_PACKAGES=off`), and the official ClarkCant Marketplace (on unless `CC_OFFICIAL_MARKETPLACE=off`); precedence, refresh and the feed format are in
 [directory metadata](widget-development.md#18-directory-metadata). The `marketplace-results` card carries
 `origin: { kind, label }` on each row when the card holds several sources (`kind` is `local-file`,
-`custom-marketplace` or `official-marketplace`), and `sources: [{ kind, label, state, fetchedAt?, reason? }]` for each
+`custom-marketplace`, `bundled` or `official-marketplace`), and `sources: [{ kind, label, state, fetchedAt?, reason? }]` for each
 source that did not fully answer (`state` is `stale`, `not-fetched`, `unreachable`, `unsupported` or `unreadable`).
-Each row also carries `sourceId` (`local`, `official` or `custom-<hash>`), which the Install button sends back. A
+Each row also carries `sourceId` (`local`, `bundled`, `official` or `custom-<hash>`), which the Install button sends back. A
 custom feed's hash leaves the query of its address out, so changing a token keeps the id.
 `search_directory` takes an optional `packageId` and then lists every version of that package with its details.
 `POST /packages/install` refreshes a remote source once when the listing is missing from the node's copy, answers

@@ -16,7 +16,11 @@ import {
 import { type FileHandle, open } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
+import { DOCX_MIME_TYPE } from "@clarkcant/contracts";
+
+import { isPlainDocx } from "./docx-static.ts";
 import { isWithinRoot } from "./path-roots.ts";
+import { isStaticSvg } from "./svg-static.ts";
 import { sniffVideo } from "./video-content.ts";
 
 /**
@@ -509,6 +513,25 @@ export function sniffContentType(bytes: Uint8Array, declaredMime: string): Conte
     code: "ATTACHMENT_TYPE_UNSUPPORTED",
     message: declared === "" ? "the file is not an image, a pdf, a wav, an mp4 or webm video, or readable text" : `${declared} does not match the file's bytes`,
   };
+}
+
+/**
+ * `sniffContentType` for a file a widget made, which may also be an export type: a Word document holding only what the
+ * document editor writes (`isPlainDocx`), and an SVG drawing that runs and loads nothing (`isStaticSvg`).
+ */
+export function sniffArtifactType(bytes: Uint8Array, declaredMime: string): ContentTypeSniff {
+  const declared = declaredMime.trim().toLowerCase().split(";")[0]?.trim() ?? "";
+  if (declared === DOCX_MIME_TYPE) {
+    return isPlainDocx(bytes)
+      ? { ok: true, mime: declared, extension: "docx" }
+      : { ok: false, code: "ATTACHMENT_TYPE_MISMATCH", message: "the bytes are not a Word document of text, tables and pictures that loads nothing" };
+  }
+  if (declared === "image/svg+xml") {
+    return looksLikeText(bytes) && isStaticSvg(new TextDecoder().decode(bytes))
+      ? { ok: true, mime: declared, extension: "svg" }
+      : { ok: false, code: "ATTACHMENT_TYPE_MISMATCH", message: "the bytes are not an SVG drawing that runs and loads nothing" };
+  }
+  return sniffContentType(bytes, declaredMime);
 }
 
 const TEXT_MIMES: readonly string[] = ["text/plain", "text/markdown", "text/csv", "text/tab-separated-values", "application/json"];

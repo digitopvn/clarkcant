@@ -27,7 +27,7 @@ if (NODE_PORT === undefined || NODE_PORT === "") {
 const GATEWAY = `http://127.0.0.1:${NODE_PORT}`;
 const FRAME = "[data-pin-live] [data-widget-frame] iframe";
 
-const SPREADSHEET = { packageId: "com.example.spreadsheet", digest: "sha256:spreadsheet-digest", widgetId: "com.example.spreadsheet.main@1" };
+const SPREADSHEET = { packageId: "com.clarkcant.reference.spreadsheet", digest: "sha256:spreadsheet-digest", widgetId: "com.clarkcant.reference.spreadsheet.main@1" };
 const TEXT_EDITOR = {
   packageId: "com.clarkcant.reference.text-editor",
   digest: "sha256:text-editor-reference-digest",

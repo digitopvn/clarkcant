@@ -51,6 +51,15 @@ document bounded, describes itself to Clark, and applies a change Clark chose.
   Undo restores only the cells that still hold what Clark wrote. One fill waits at a time.
 - **Chart.** "Chart" (or the offered `chart` action) draws one bar per row under the header from one column's computed
   numbers, labelled by the first column; a total row is left out, and the chart changes with the sheet.
+- **Filter.** "Filter" keeps the header and the rows whose chosen column contains the words typed, whatever their case
+  and accents. It only hides rows: the cursor steps over them, Delete on a range clears only the shown cells, and export
+  and charts still use every row. A format applied to a range covers its hidden rows too. The filter is not saved.
+  Escape closes it.
+- **What Clark noticed.** The widget offers a `notice` action (`{text, range?}`), so Clark can leave one short note
+  beside the sheet in its own words, with "Show cells" to select the range and "Dismiss". The note is kept with the
+  sheet until dismissed, replaced by the next one and cleared by an import. It changes no cell. The widget never writes
+  one itself.
+- There is no share button, and the sheet does not list the documents it was copied into: a copy is not a live link.
 - **Formatting from the composer.** The widget offers Clark a `format` action (`{format: percent|number|plain,
   range?}`) through `actions.perform@1`. A request typed in the composer, such as "format this as a percentage", lets
   Clark call `perform_widget_action`; the sheet formats the given range, or the selection, says so in its status line
@@ -68,7 +77,8 @@ Pointer and touch: click, Shift+click or drag with a mouse. On touch, tap a cell
 extend the selection. Buttons are at least 40 px high.
 
 Run `clark widget test examples/reference-apps/spreadsheet` and `clark widget pack examples/reference-apps/spreadsheet`.
-Unit tests are in `test/`, and the browser journey is `apps/web/e2e/spreadsheet.spec.ts`.
+Unit tests are in `test/`, and the browser journeys are `apps/web/e2e/spreadsheet.spec.ts` and, for filling, filtering and
+Clark's note, `apps/web/e2e/artifact-docs.spec.ts`.
 
 ## npm package: CSV Explorer
 
@@ -77,17 +87,19 @@ decision: `package.json` and `clarkcant.json` declare Apache-2.0 while the `LICE
 package will not be published until the two agree. **It is not on npm yet.** Publishing needs an account that owns the `@clarkcant` npm scope, and no version has been
 published, so no Marketplace lists it either. The source is
 [examples/reference-apps/spreadsheet](https://github.com/digitopvn/clarkcant/tree/main/examples/reference-apps/spreadsheet).
-Its package id is still `com.example.spreadsheet`, with publisher id `example`.
+Its package id is still `com.clarkcant.reference.spreadsheet`, with publisher id `example`.
 
 - **What it asks for:** nothing. No network origin, no filesystem path, no microphone or camera, no requested
   capability and no lifecycle script. Files reach it only through the host's picker and export prompt.
-- **Platforms:** `darwin-arm64`, `linux-x64`, `win32-x64` and `web`, as `clarkcant.json` declares. Other targets
-  (Intel macOS, Linux on arm64) are not declared.
+- **Platforms:** macOS, Linux and Windows on x64 and arm64, and `web`, as `clarkcant.json` declares. Its widgets are
+  plain web pages with no native code.
 - **What the archive ships:** `clarkcant.json`, `widgets/`, the four `fixtures/` prop sets, the READMEs and the
   licence. The tests stay in the repository.
 - **Build the archive:** `node packages/widget-cli/src/cli.ts widget pack examples/reference-apps/spreadsheet` writes
   `dist/clarkcant-csv-explorer-1.0.0.tgz`, and `widget publish` prepares `dist/directory-entry.json`, which names that
   exact npm version and the archive's content digest. Neither command uploads anything, and `dist/` is not committed.
+- **It ships with ClarkCant:** a node installs it by itself when it first starts, so the steps below are only for a
+  copy you changed.
 - **Install it today:** put the entry `widget publish --source local` prepares in a JSON array, point the node's
   `CC_DIRECTORY_INDEX` at that file, and install it from Clark's directory search.
 - **Install it once published:** a node installs the exact npm version a directory entry names, and refuses the

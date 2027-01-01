@@ -82,6 +82,7 @@ export * from "./photo-edit-intent.ts";
 export * from "./image-edits.ts";
 export * from "./attachments.ts";
 export * from "./context-tray.ts";
+export * from "./diff-anchor.ts";
 export * from "./artifacts.ts";
 export * from "./artifact-library.ts";
 export * from "./jobs.ts";

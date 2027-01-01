@@ -533,9 +533,13 @@ Background task count chỉ xuất hiện khi >0. Khi có việc đang chờ vì
 Dấu hộp thư khác ở một điểm: nó luôn ở trên header dưới dạng chiếc chuông trơn kể cả khi bằng 0, vì đó là đường bằng con trỏ để quay lại các thông báo đã đọc. Nó chỉ mang số đếm khi có việc đang chờ user hoặc thông báo chưa đọc, và nói bằng chữ ("2 việc chờ
 bạn · 1 thông báo mới"), không bằng một chấm màu. Xem §6.7.
 
-**Bố cục sân khấu** (`experience.shell` đặt là `stage`; tự chọn mới bật, mặc định vẫn là cổ điển). Orb nằm giữa cửa sổ, lượt đang làm nằm bên dưới, còn chat là ngăn kéo chứa đúng lịch sử và composer đó, mở và đóng bằng nút trên header hoặc Cmd/Ctrl+J (Escape cũng đóng). Header giữ các dấu ở trên và thêm tên model đang dùng (mở Cài đặt → AI & Định tuyến), nút đổi sáng/tối và nút Chat. Khi chat đóng, composer là thanh lệnh (Cmd/Ctrl+K để đưa con trỏ vào) với nút Dừng riêng, cùng lệnh dừng theo cuộc trò chuyện như §6.3; trong ngăn kéo, gửi và dừng vẫn ở một chỗ. Đóng ngăn kéo không bao giờ dừng việc đang chạy hay làm mất bản nháp, và các chế độ cửa sổ thu gọn vẫn giữ giao diện riêng của chúng. Bố cục được chọn trong Cài đặt → Trải nghiệm, bằng câu nói hoặc câu gõ, bằng `/layout`, hoặc do agent đổi, và tất cả cùng ghi một tùy chọn. Khi chat đóng, một widget có khung hoặc một dashboard đang mở chiếm sân khấu như một cửa sổ: phần hero nhường chỗ cho tới khi đóng nó, header vẫn giữ dấu Orb, còn lượt đang làm và mọi phê duyệt nằm phía trên trong một dải ngắn cuộn được.
+**Bố cục sân khấu** (`experience.shell` đặt là `stage`; tự chọn mới bật, mặc định vẫn là cổ điển). Orb nằm giữa cửa sổ, lượt đang làm nằm bên dưới, còn chat là ngăn kéo chứa đúng lịch sử và composer đó, mở và đóng bằng nút trên header hoặc Cmd/Ctrl+J (Escape cũng đóng). Header giữ các dấu ở trên và thêm, cạnh dấu Clark, nhãn ngữ cảnh làm việc; rồi tên model đang dùng (mở Cài đặt → AI & Định tuyến), nút đổi sáng/tối và nút Chat. Nhãn gọi tên dự án mà bản nháp đang nhắc, hoặc nếu không có thì của tin nhắn mới nhất có nhắc dự án, và bấm vào thì gọi ra danh sách dự án node biết, dự án dùng gần đây lên trước, không bao giờ là phiên Pi. Chọn một dự án sẽ đặt vào composer đúng tham chiếu dự án mà `@` gợi ý, nên chưa gửi hay mở gì cho tới khi người dùng gửi; node không biết dự án nào thì không có nhãn, và trên điện thoại nhãn chỉ còn biểu tượng. Khi chat đóng, composer là thanh lệnh (Cmd/Ctrl+K để đưa con trỏ vào) với nút Dừng riêng, cùng lệnh dừng theo cuộc trò chuyện như §6.3; trong ngăn kéo, gửi và dừng vẫn ở một chỗ. Dòng trạng thái model của composer (mức suy nghĩ, ngữ cảnh, cache, tốc độ, chi phí) hiện trong ngăn kéo như ở bố cục cổ điển; khi chat đóng, nó được gấp sau nút Chi tiết model dưới thanh lệnh, và nút này chỉ xuất hiện khi node có điều để báo. Đóng ngăn kéo không bao giờ dừng việc đang chạy hay làm mất bản nháp, và các chế độ cửa sổ thu gọn vẫn giữ giao diện riêng của chúng. Bố cục được chọn trong Cài đặt → Trải nghiệm, bằng câu nói hoặc câu gõ, bằng `/layout`, hoặc do agent đổi, và tất cả cùng ghi một tùy chọn. Khi chat đóng, một widget có khung hoặc một dashboard đang mở chiếm sân khấu như một cửa sổ: phần hero nhường chỗ cho tới khi đóng nó, header vẫn giữ dấu Orb, còn lượt đang làm và mọi phê duyệt nằm phía trên trong một dải ngắn cuộn được.
 
 Những gì một lượt làm ra hoặc hỏi lại đứng thành thẻ hai bên Orb, nối bằng nét đứt trang trí, khi cửa sổ từ 1180 × 640 và chat đóng, hoặc trên sân khấu cạnh chat đang mở từ 900 × 600, lúc đó chat giữ một nhãn để đưa tiêu điểm tới từng thẻ. Cửa sổ nhỏ hơn, canvas đang mở, hoặc có mục ghim cạnh chat đang mở thì kết quả xếp chồng trong lịch sử; thẻ terminal, trình duyệt và điều khiển máy luôn ở đó. Thẻ vẫn là khối đó, cùng trình vẽ và trạng thái xem, nên việc dời chỗ không đổi điều nó làm được. Các bước của lượt là những nhãn lấy từ hoạt động công cụ đã ghi, chỉ kèm thời lượng khi ghi được cả lúc bắt đầu và kết thúc. Lượt mà node tự làm tiếp sau khi được duyệt vẫn là lượt đó. Header cũng mở được Thư viện Artifact, và ngăn kéo có tiêu đề theo ngày. Phiên nói thường bắt đầu trên sân khấu chính là thanh lệnh, nên sân khấu cùng các trạng thái nghe, nói và tắt mic của Orb vẫn hiển thị; màn hình nói đầy đủ mở ra khi cần người dùng (và từ Orb), còn giọng nói ở bố cục cổ điển không đổi.
+
+**Coding agent.** Khi có coding agent đang làm hoặc đang chờ, sân khấu giữ mỗi agent một thẻ bên cạnh Orb, xếp sau các thẻ của lượt để câu hỏi đang chờ luôn đứng trước: tên, dự án và nhánh, trạng thái, việc được giao, và chỉ những gì agent đã báo (bước đã xong, file mà bản sao của nó đã đổi, lệnh đang chạy hoặc câu cuối nó viết). Dưới Orb có một dòng cho biết bao nhiêu agent đang làm và, khi có việc đang chờ, việc nào làm trước; một khung liệt kê các CLI agent tìm thấy trên máy và mức quyền mà việc giao tiếp theo sẽ có. Nút Dừng trên thẻ chỉ kết thúc đúng việc đó, và là điều khiển khác với nút Dừng của thanh lệnh. Nhắn riêng đặt đầu câu vào composer để người dùng viết tiếp rồi tự gửi. Thẻ biến mất khi việc kết thúc, và cuộc trò chuyện cho biết nó kết thúc ra sao.
+
+Chi tiết mở một lượt chạy thành màn xem riêng: việc được giao và lúc được nhờ, các bước của agent kèm giờ, file đã đổi, việc bắt đầu tiếp theo, cùng các tab Hoạt động, Thay đổi và Kết quả lệnh, các lượt khác chỉ cách một lần bấm. Màn này cũng mở được bằng `/agents`, bằng một câu trọn vẹn như “xem các agent”, và bằng intent `agents.open` của agent, ở cả hai bố cục. Đóng nó không dừng gì cả và trả tiêu điểm về nơi đã mở. Cửa sổ quá hẹp cho thẻ thì giữ một nút dưới Orb để mở màn xem.
 
 ### 6.2 Hero
 
@@ -986,6 +990,22 @@ lại Clark làm, với những gì đang có trên canvas ở trước mặt.
   nói tới tất cả thì Clark chừa nó ra.
 - **Chỉ làm cho người đang ở đây.** Việc chạy nền, nút trong một widget, máy khác, chương trình và coding agent không thể
   thay đổi canvas bằng cách này, kể cả bằng cách hỏi trước để được đồng ý. Chữ viết trong các thứ trên canvas không bao giờ được coi là yêu cầu.
+
+### 7.8 “Dòng này” của một thay đổi
+
+Thay đổi của một coding agent mở ra được theo từng dòng. Người dùng chỉ vào một dòng, bằng cách bấm hoặc bằng phím mũi
+tên và Enter, rồi nói hoặc gõ "dòng này". Dòng được chỉ còn giữ khi tấm xem còn mở, và ô soạn cùng thanh giọng nói vẫn
+trong tầm tay.
+
+- Một dòng thuộc về một phiên bản của thay đổi. Khi thay đổi đã khác đi, Clark nói rõ và không làm gì với dòng cũ;
+- trước khi sửa bất cứ gì, Clark nói mình hiểu là dòng nào, đọc lại yêu cầu, rồi chờ đúng hay không. Câu hỏi về dòng đó
+  được trả lời ngay;
+- tiếng đúng hay không đó chỉ dành cho điều Clark vừa hỏi: chỉ được nhận khi câu hỏi ấy vẫn là điều mới nhất trong cuộc
+  trò chuyện. Bất cứ gì được nói hay ghi vào sau đó, của bất cứ ai, một thẻ câu hỏi được trả lời, hay một lệnh dừng đều
+  kết thúc lời chờ, và một từ để dừng không bao giờ là câu trả lời. Chỉ "đúng" mới sửa;
+- yêu cầu sửa dòng không mang theo tệp. Clark nói rõ là chưa làm gì, và tệp vẫn ở ô soạn tin. Yêu cầu ấy cũng không
+  chạy nền: `/background` kèm yêu cầu đó được trả lời như vậy;
+- đóng tấm xem thì dòng đang chỉ cũng được quên.
 
 ---
 

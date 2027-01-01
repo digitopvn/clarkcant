@@ -106,6 +106,19 @@ export const ARTIFACT_LIBRARY_CSS = `
 .cc-library-card-title { overflow: hidden; font-weight: 700; white-space: nowrap; text-overflow: ellipsis; }
 .cc-library-card-meta { grid-column: 1 / -1; color: var(--cc-text-tertiary); font-size: var(--cc-text-label); overflow-wrap: anywhere; }
 
+.cc-library-card-making { cursor: default; border-color: color-mix(in oklab, var(--cc-accent) 55%, var(--cc-border)); }
+.cc-library-making-preview { display: grid; grid-template-columns: auto minmax(0, 1fr); align-content: center; align-items: center; gap: var(--cc-space-xs) var(--cc-space-md); padding: var(--cc-space-md); }
+.cc-library-making-dot { width: 36px; height: 36px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, var(--cc-text), var(--cc-accent) 45%, transparent 75%); }
+.cc-library-making-words { display: grid; min-width: 0; font-size: var(--cc-text-label); color: var(--cc-text-muted); }
+.cc-library-making-words strong { color: var(--cc-text); }
+.cc-library-making-words span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cc-library-making-bar { grid-column: 1 / -1; position: relative; height: 4px; overflow: hidden; border-radius: var(--cc-radius-pill); background: color-mix(in oklab, var(--cc-text) 12%, transparent); }
+.cc-library-making-bar::after { content: ""; position: absolute; inset-block: 0; left: 0; width: 35%; border-radius: inherit; background: var(--cc-accent); animation: cc-library-making 1.4s var(--cc-motion-easing) infinite; }
+@keyframes cc-library-making { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+@media (prefers-reduced-motion: reduce) { .cc-library-making-bar::after { animation: none; width: 100%; opacity: 0.5; } }
+[data-cc-reduced-motion="true"] .cc-library-making-bar::after { animation: none !important; width: 100%; opacity: 0.5; }
+.cc-library-making-cancel { align-self: flex-end; margin: 0 var(--cc-space-md) var(--cc-space-sm) 0; }
+
 .cc-library-state { margin: auto; padding: var(--cc-space-lg); text-align: center; color: var(--cc-text-muted); }
 .cc-library-note { margin: 0; color: var(--cc-text-muted); font-size: var(--cc-text-body-sm); }
 .cc-library-note p { margin: 0 0 var(--cc-space-xs); }

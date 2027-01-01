@@ -213,7 +213,7 @@
     "digest": "sha256:artifact-widget-digest"
   },
   {
-    "packageId": "com.example.spreadsheet",
+    "packageId": "com.clarkcant.reference.spreadsheet",
     "version": "1.0.0",
     "displayName": "Spreadsheet",
     "description": "A reference spreadsheet: CSV and TSV import and export, editable cells and a closed set of formulas.",
@@ -222,7 +222,7 @@
       "path": "examples/reference-apps/spreadsheet"
     },
     "publisher": {
-      "id": "example",
+      "id": "clarkcant",
       "sourceUrl": "https://example.com",
       "license": "MIT"
     },

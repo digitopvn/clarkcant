@@ -40,6 +40,15 @@ export const PICKABLE_TYPES = Object.freeze([
 ]);
 
 /**
+ * Types a widget may make only to be saved: never offered by the picker, and never read back as a picked file's type.
+ * The node's copy of this list is `ARTIFACT_EXPORT_TYPES`.
+ */
+export const SAVE_ONLY_TYPES = Object.freeze([
+  { mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", extensions: ["docx"] },
+  { mime: "image/svg+xml", extensions: ["svg"] },
+]);
+
+/**
  * Why a pick or a save did not happen, as a code the renderer words. Fixed, so no text a file system or a dialog chose
  * reaches the page.
  */
@@ -100,7 +109,7 @@ export function dialogFiltersForAccept(accept, filterName = "Files") {
 
 /** The extensions a type is saved under, or `undefined` for a type the node does not hold. */
 export function extensionsForType(mimeType) {
-  return PICKABLE_TYPES.find((entry) => entry.mime === mimeType)?.extensions;
+  return [...PICKABLE_TYPES, ...SAVE_ONLY_TYPES].find((entry) => entry.mime === mimeType)?.extensions;
 }
 
 /**

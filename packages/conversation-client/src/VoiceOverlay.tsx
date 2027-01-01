@@ -856,7 +856,9 @@ export function VoiceOverlay({
     spokenLines.current.count = utterances.length;
     // A scroll up that has not been reported yet counts too: the person is not taken back down by the next words.
     noteSpokenPosition();
-    if (!began && !spokenLines.current.followed) return;
+    // A line is followed from where it begins: more words can be drawn before the scroll that brought it in is reported.
+    if (began) spokenLines.current.followed = true;
+    if (!spokenLines.current.followed) return;
     void lineEnd()?.scrollIntoView({ block: "nearest" });
     spokenLines.current.top = spokenBody.current?.scrollTop ?? 0;
   }, [utterances]);

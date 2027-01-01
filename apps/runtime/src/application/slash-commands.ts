@@ -79,6 +79,7 @@ const NOTES: Record<SlashCommand, Record<Locale, string>> = {
   tools: { vi: "Mở công cụ đã lưu, hoặc lưu widget mới nhất: /tools save", en: "Open your saved tools, or save the newest widget: /tools save" },
   tray: { vi: "Đổi những gì sẽ đi cùng tin nhắn: /tray remove 2, /tray clear", en: "Change what goes with your message: /tray remove 2, /tray clear" },
   library: { vi: "Mở thư viện những gì bạn và Clark đã tạo", en: "Open the library of what you and Clark made" },
+  agents: { vi: "Xem các agent lập trình đang làm gì", en: "See what your coding agents are doing" },
   processes: { vi: "Việc đang chạy hoặc đang chờ, kèm nút Dừng", en: "What is running or waiting, with Stop" },
   automations: { vi: "Việc tự động: tạm dừng, chạy lại hoặc xoá", en: "Automations: pause, resume or remove" },
   projects: { vi: "Dự án đã lập chỉ mục và thư mục được phép", en: "Indexed projects and approved folders" },
@@ -239,6 +240,7 @@ export async function answerSlashCommand(
     case "tools":
     case "tray":
     case "library":
+    case "agents":
     case "inbox":
     case "memory":
     case "voice":

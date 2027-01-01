@@ -29,6 +29,8 @@ import {
   serializeBlocks,
   undoChange,
 } from "./document-core.js";
+import { docxBytes, MAX_PDF_PAGES, pdfBytes } from "./export-files.js";
+import { asChartSource, chartOf, chartRows, chartTable, EMBED_LIMITS, isChartBlock, parseDelimited, tableMarkdown } from "./table-data.js";
 import { TEXT } from "./text.js";
 
 const root = document.getElementById("root");
@@ -136,11 +138,29 @@ function start() {
   const commentsButton = button("comments-toggle", "", { "aria-pressed": "true" });
   const undoButton = button("undo", "");
   const openButton = button("open", "");
+  const insertButton = button("insert-sheet", "");
   const exportMd = button("export-md", "");
   const exportTxt = button("export-txt", "");
+  const exportPdf = button("export-pdf", "");
+  const exportDocx = button("export-docx", "");
   const attachButton = button("attach", "");
+  /* The four exports sit behind one control; Escape or a choice closes it and gives the focus back. */
+  const exportSummary = element("summary", { "data-doc-export": "" });
+  const exportList = element("div", { class: "menu-items" });
+  exportList.append(exportPdf, exportDocx, exportMd, exportTxt);
+  const exportMenu = element("details", { class: "menu" });
+  exportMenu.append(exportSummary, exportList);
+  const closeExports = () => {
+    if (!exportMenu.open) return;
+    exportMenu.open = false;
+    exportSummary.focus();
+  };
+  exportMenu.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closeExports();
+  });
+  exportList.addEventListener("click", closeExports);
   const toolbar = element("div", { class: "toolbar", role: "toolbar" });
-  toolbar.append(outlineButton, historyButton, commentsButton, undoButton, openButton, exportMd, exportTxt, attachButton);
+  toolbar.append(outlineButton, historyButton, commentsButton, undoButton, openButton, insertButton, exportMenu, attachButton);
   const header = element("header", { class: "header" });
   header.append(titleBox, toolbar);
 
@@ -158,7 +178,19 @@ function start() {
   };
 
   /** A refused text, followed by whatever was typed while it was being saved. */
-  const both = (refused, newer) => (newer ? `${refused} ${newer}` : refused).slice(0, DOC_LIMITS.commentChars);
+  const both = (refused, newer) => (newer ? `${refused} ${newer}` : refused);
+
+  /** What was said about the last attempt no longer holds once another is made. */
+  const retrying = () => {
+    if (/^(refused|conflict)$/u.test(status.getAttribute("data-doc-status") ?? "")) say("idle", "");
+  };
+
+  /** Two texts put back together can be longer than one comment holds; that is said, never cut. */
+  const tooLong = (text) => {
+    if (text.trim().length <= DOC_LIMITS.commentChars) return false;
+    say("refused", t().commentTooLong(DOC_LIMITS.commentChars));
+    return true;
+  };
 
   /* ------------------------------------------------------------ files */
 
@@ -182,9 +214,10 @@ function start() {
     return `${base}.${extension}`;
   };
 
-  async function writeFile(text, mimeType, name) {
+  async function writeFile(content, mimeType, name) {
+    const bytes = typeof content === "string" ? new window.TextEncoder().encode(content) : content;
     let ref = await api.artifacts.create({ mimeType, name });
-    for (const chunk of chunksOf(new window.TextEncoder().encode(text), DOC_LIMITS.chunk)) ref = await api.artifacts.write(ref, chunk);
+    for (const chunk of chunksOf(bytes, DOC_LIMITS.chunk)) ref = await api.artifacts.write(ref, chunk);
     return api.artifacts.finalize(ref);
   }
 
@@ -222,13 +255,17 @@ function start() {
   function commit(nextBlocks, by, note, extra = {}) {
     return serial(async () => {
       if (readOnly()) return false;
+      // Blocks past the most a document holds would be cut off its end, so nothing of the change is written.
+      if (nextBlocks.length > MAX_BLOCKS) {
+        say("refused", t().tooManyBlocks(MAX_BLOCKS));
+        return false;
+      }
       saveState = "saving";
-      // A new attempt: what was said about the last one no longer holds.
-      if (/^(refused|conflict)$/u.test(status.getAttribute("data-doc-status") ?? "")) say("idle", "");
+      retrying();
       renderHeader();
       let ref;
       try {
-        const text = serializeBlocks(nextBlocks.slice(0, MAX_BLOCKS));
+        const text = serializeBlocks(nextBlocks);
         if (new window.TextEncoder().encode(text).byteLength > DOC_LIMITS.bytes) throw new Error(t().tooLarge);
         ref = await writeFile(text, "text/markdown", fileName("md"));
       } catch (error) {
@@ -248,7 +285,7 @@ function start() {
         return false;
       }
       for (const old of added.dropped) void discard(old.ref);
-      blocks = nextBlocks.slice(0, MAX_BLOCKS);
+      blocks = nextBlocks;
       if (previous.pending?.from !== state.pending?.from) beforeText = undefined;
       saveState = "saved";
       render();
@@ -261,6 +298,7 @@ function start() {
   function saveNotes(extra) {
     return serial(async () => {
       if (readOnly()) return false;
+      retrying();
       const patch = { ...persisted(), ...extra };
       state = readDocumentState(patch);
       if (!(await writeState(patch))) return false;
@@ -336,13 +374,19 @@ function start() {
     outlineButton.setAttribute("aria-pressed", String(panel === "outline"));
     undoButton.textContent = t().undo;
     openButton.textContent = t().open;
+    insertButton.textContent = t().insertSheet;
+    exportSummary.textContent = t().export;
     exportMd.textContent = t().exportMd;
     exportTxt.textContent = t().exportTxt;
+    exportPdf.textContent = t().exportPdf;
+    exportDocx.textContent = t().exportDocx;
     attachButton.textContent = t().attach;
     toolbar.setAttribute("aria-label", t().tools);
     undoButton.disabled = working || readOnly() || state.revisions.length < 2 || state.pending !== null;
     openButton.disabled = working || readOnly() || state.pending !== null;
-    for (const control of [exportMd, exportTxt, attachButton]) control.disabled = working || !filesAvailable || blocks.length === 0;
+    insertButton.disabled = working || readOnly() || state.pending !== null || editing !== undefined;
+    const nothing = working || !filesAvailable || blocks.length === 0;
+    for (const control of [exportMd, exportTxt, exportPdf, exportDocx, attachButton]) control.disabled = nothing;
     root.setAttribute("data-doc-panel", history ? "history" : panel);
   }
 
@@ -418,11 +462,31 @@ function start() {
       wrap.append(table);
       return wrap;
     }
+    if (isChartBlock(entry)) return drawChart(entry);
     if (entry.type === "code") return element("pre", {}, plainBlock(entry));
     if (entry.type === "rule") return element("hr");
     const paragraph = element("p");
     inline(paragraph, entry.source.split("\n").join(" "));
     return paragraph;
+  }
+
+  /** A chart block: the table it holds as labelled bars, the figures written out. A table with no figures is a table. */
+  function drawChart(entry) {
+    const chart = chartOf(chartRows(entry), locale());
+    if (chart === undefined) return drawBlock({ type: "table", source: chartTable(entry) });
+    const most = Math.max(...chart.points.map((point) => Math.abs(point.value)), 0);
+    const table = element("table", { class: "chart", "data-doc-chart": "" });
+    table.append(element("caption", {}, chart.title));
+    for (const point of chart.points) {
+      const row = element("tr");
+      const bar = element("td", { class: "bar", "aria-hidden": "true" });
+      const fill = element("span", point.value < 0 ? { class: "negative" } : {});
+      fill.style.width = `${most === 0 ? 0 : (Math.abs(point.value) / most) * 100}%`;
+      bar.append(fill);
+      row.append(element("th", { scope: "row" }, point.label), bar, element("td", { class: "figure" }, point.text));
+      table.append(row);
+    }
+    return table;
   }
 
   /** The banner and struck-through old text above what Clark wrote. */
@@ -619,6 +683,13 @@ function start() {
       side.querySelector("[data-doc-new-comment]")?.focus();
     });
     tools.append(edit, note);
+    const index = Number(node.getAttribute("data-block").slice(1)) - 1;
+    const view = blocks[index] === undefined || state.pending !== null ? undefined : otherView(blocks[index]);
+    if (view !== undefined) {
+      const swap = button("chart-toggle", view.label);
+      swap.addEventListener("click", () => void showAs(index, view.source));
+      tools.append(swap);
+    }
     node.append(tools);
   }
 
@@ -658,6 +729,7 @@ function start() {
       reply.addEventListener("keydown", (event) => {
         if (event.key !== "Enter" || reply.value.trim() === "") return;
         event.preventDefault();
+        if (tooLong(reply.value)) return;
         const added = addReply(state, comment.id, { text: reply.value, by: "you", time: new Date().toISOString() });
         if (!added.ok) {
           say("refused", t().commentsFull);
@@ -718,6 +790,7 @@ function start() {
       });
       form.append(field, add);
       add.addEventListener("click", () => {
+        if (tooLong(field.value)) return;
         const added = addComment(state, blocks, { id: randomId(), index: current, text: field.value, by: "you", time: new Date().toISOString() });
         if (!added.ok) {
           if (added.reason === "full") say("refused", t().commentsFull);
@@ -809,6 +882,48 @@ function start() {
     body.querySelector(`[data-block='b${String(current + 1)}']`)?.focus();
   }
 
+  /** How else a block can be shown: a table with figures as a chart, a chart as its table. */
+  function otherView(entry) {
+    if (isChartBlock(entry)) return { label: t().asTable, source: chartTable(entry) };
+    if (entry.type === "table" && chartOf(tableRows(entry), locale()) !== undefined) return { label: t().asChart, source: asChartSource(entry.source) };
+    return undefined;
+  }
+
+  async function showAs(index, source) {
+    if (readOnly() || working || editing !== undefined) return;
+    const next = [...blocks.slice(0, index), ...parseBlocks(source), ...blocks.slice(index + 1)];
+    if (!(await commit(next, "you", "edit"))) return;
+    render();
+    publish();
+    body.querySelector(`[data-block='b${String(index + 1)}']`)?.focus();
+  }
+
+  /** A CSV or TSV file the person picks goes in after the block they are on, as a table that says where it came from. */
+  const insertSheet = () =>
+    run(async () => {
+      const ref = await api.artifacts.pick({ accept: ["text/csv", "text/tab-separated-values"] });
+      if (ref === undefined || !isFileRef(ref)) return;
+      if (ref.sizeBytes > DOC_LIMITS.bytes) {
+        say("refused", t().tooLarge);
+        return;
+      }
+      const delimiter = ref.mimeType === "text/tab-separated-values" ? "\t" : ",";
+      const table = tableMarkdown(parseDelimited(await readFile(ref), delimiter));
+      if (table === undefined) {
+        say("refused", t().sheetEmpty);
+        return;
+      }
+      const name = String(ref.name).replace(/[*_`[\]]/gu, " ");
+      const date = new Intl.DateTimeFormat(locale() === "vi" ? "vi-VN" : "en-GB", { dateStyle: "medium" }).format(new Date());
+      const added = parseBlocks(`${table.markdown}\n\n*${t().insertedFrom(name, date)}*`);
+      const at = blocks.length === 0 ? 0 : Math.min(current + 1, blocks.length);
+      const next = [...blocks.slice(0, at), ...added, ...blocks.slice(at)];
+      if (!(await commit(next, "you", state.revisions.length === 0 ? "start" : "edit"))) return;
+      current = at;
+      say("saved", table.cut ? t().sheetCut(name, EMBED_LIMITS.rows, EMBED_LIMITS.columns) : t().inserted(name));
+    });
+  insertButton.addEventListener("click", () => void insertSheet());
+
   async function run(task) {
     if (working) return;
     working = true;
@@ -886,9 +1001,16 @@ function start() {
     }),
   );
 
-  const exportAs = (extension, mimeType, text) =>
+  /** `make` answers the file's text or bytes, or nothing when this document cannot be made into one. */
+  const exportAs = (extension, mimeType, make) =>
     run(async () => {
-      const copy = await writeFile(text, mimeType, fileName(extension));
+      say("working", t().exporting);
+      const content = await make();
+      if (content === undefined) {
+        say("refused", t().tooManyPages(MAX_PDF_PAGES));
+        return;
+      }
+      const copy = await writeFile(content, mimeType, fileName(extension));
       let saved;
       try {
         saved = await api.artifacts.export(copy, { suggestedName: fileName(extension) });
@@ -900,8 +1022,13 @@ function start() {
       if (saved) say("exported", t().exported);
       else say("cancelled", t().exportCancelled);
     });
-  exportMd.addEventListener("click", () => void exportAs("md", "text/markdown", serializeBlocks(blocks)));
-  exportTxt.addEventListener("click", () => void exportAs("txt", "text/plain", plainDocument(blocks)));
+  const content = () => ({ title: title(), blocks, locale: locale() });
+  exportMd.addEventListener("click", () => void exportAs("md", "text/markdown", () => serializeBlocks(blocks)));
+  exportTxt.addEventListener("click", () => void exportAs("txt", "text/plain", () => plainDocument(blocks)));
+  exportPdf.addEventListener("click", () => void exportAs("pdf", "application/pdf", () => pdfBytes(content())));
+  exportDocx.addEventListener("click", () =>
+    void exportAs("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", () => docxBytes(content())),
+  );
   attachButton.addEventListener("click", () =>
     void run(async () => {
       const copy = await writeFile(serializeBlocks(blocks), "text/markdown", fileName("md"));

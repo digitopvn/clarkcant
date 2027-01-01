@@ -2,6 +2,7 @@ import { type AppIntentResolution, nowInstant } from "@clarkcant/contracts";
 import { appendAuditEvent } from "@clarkcant/storage";
 import type { Database } from "@clarkcant/storage";
 
+import { closeLineQuestion } from "../diff-anchor/pointer.ts";
 import { type NodeServices } from "../services.ts";
 import { cancelActionRuns } from "./action-runs.ts";
 
@@ -67,6 +68,8 @@ export function stopTurnOnNode(
   services: Pick<NodeServices, "runtime" | "conductor" | "turnControl">,
   input: { conversationId: string; source: StopTurnSource },
 ): { stopped: boolean } {
+  // A change to a line that waits for a yes is stopped too.
+  closeLineQuestion(services, input.conversationId);
   return stopConversationTurn(
     {
       db: services.runtime.db,

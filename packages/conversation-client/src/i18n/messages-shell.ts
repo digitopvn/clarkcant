@@ -396,7 +396,7 @@ export const MESSAGES_SHELL_VI = {
   "composer.attachments.voiceMany": "Hỏi bằng giọng nói về {count} tệp",
   "composer.attachments.voiceWaits": "Bỏ tệp bị lỗi ra để hỏi bằng giọng nói về các tệp còn lại.",
   "composer.attachments.pickWhileSpeaking": "Chọn tệp khi nói",
-  "composer.attachments.keptForCommand": "Lệnh không mang theo tệp, nên các tệp này được giữ lại cho tin nhắn tiếp theo.",
+  "composer.attachments.keptForCommand": "Các tệp này chưa được gửi, nên được giữ lại cho tin nhắn tiếp theo.",
 
   "shell.credential.sentNoName": "Đã gửi, nhưng Clark không ghi nhận tên nào.",
   "shell.credential.saved": "Đã lưu: {names}.",
@@ -926,7 +926,7 @@ export const MESSAGES_SHELL_EN = {
   "composer.attachments.voiceMany": "Ask by voice about {count} files",
   "composer.attachments.voiceWaits": "Remove the file that failed to ask by voice about the others.",
   "composer.attachments.pickWhileSpeaking": "Choose while speaking",
-  "composer.attachments.keptForCommand": "Commands don't carry files, so these files are kept for your next message.",
+  "composer.attachments.keptForCommand": "These files weren't sent, so they are kept for your next message.",
 
   "shell.credential.sentNoName": "Sent, but Clark reported no name.",
   "shell.credential.saved": "Saved: {names}.",

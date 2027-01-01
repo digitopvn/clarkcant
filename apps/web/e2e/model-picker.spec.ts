@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, test, type Page, type Route } from "@playwright/test";
+import { expect, type Page, type Route } from "@playwright/test";
+
+import { replyCards, test } from "./layout-journeys.ts";
 
 /**
  * The model picker, as a person uses it: `/model` answers in the conversation with a host card that lists what the node
@@ -49,7 +51,7 @@ async function send(page: Page, text: string): Promise<void> {
 }
 
 function lastCard(page: Page, command: string) {
-  return page.locator(`.cc-row[data-role="assistant"] [data-command="${command}"]`).last();
+  return replyCards(page, `[data-command="${command}"]`).last();
 }
 
 /** The reply the fixture gives to "which model answers", naming the model the turn ran on. */

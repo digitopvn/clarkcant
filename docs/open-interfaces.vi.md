@@ -111,7 +111,7 @@ có thể thay đổi. Phần cốt lõi của bề mặt ổn định là:
 | GET | `/automations` | – những việc tự động đã đặt trong hội thoại, kèm các lần chạy gần nhất |
 | POST | `/automations/{intentId}/state` | `{ state: active \| paused \| removed }` – chỉ người dùng |
 | GET | `/suggestions?language=vi\|en` | – những gì gợi ý ở màn hình bắt đầu, viết theo `language`, hoặc theo ngôn ngữ giao diện đã lưu nếu không có |
-| GET | `/composer/suggestions?trigger=/\|@&q=&conversationId=` | – những gì ô soạn tin gợi ý sau `/` hoặc `@` |
+| GET | `/composer/suggestions?trigger=/\|@&q=&conversationId=&kind=project` | – những gì ô soạn tin gợi ý sau `/` hoặc `@` |
 | POST | `/stop` | – dừng khẩn cấp |
 
 Một việc tự động trong `GET /automations` có thể mang `schedule.calendar` (`rrule`, `timezone`, `startAt`, `endAt`, `misfire`) và `envelope` (`resources`, `allowedEffects`, `executor.nodeIds`, `deliveryTargets` loại `inbox` hoặc `channel`, và `connections` cho loại sau): xem [system-architecture.vi.md](system-architecture.vi.md).
@@ -577,6 +577,37 @@ Mục này mang phiên bản của thứ đó, và ô của một thứ đã đ�
 thứ có nhiều ảnh, nhãn nói rõ các ô nằm trên ảnh nào, và các ô biến mất khi ảnh khác thế chỗ. "Ô 5" và "square 5" chỉ được hiểu là
 số khi các ô đang hiện. Clark nhận thứ đó kèm `onlyPart`, gồm hình chữ nhật ấy và kích thước dùng để đo.
 [`context-lens.ts`](../packages/contracts/src/context-lens.ts) quy định cách ghi này.
+
+### Dòng này của một thay đổi
+
+Ở màn hình xem từng dòng thay đổi của một agent, người dùng chỉ vào một dòng rồi nói hoặc gõ "dòng này". Hình dạng dữ
+liệu nằm ở [`diff-anchor.ts`](../packages/contracts/src/diff-anchor.ts). Các đường dẫn này dành riêng cho người dùng:
+yêu cầu có dấu `cli-api`, `mcp` hoặc `relay` nhận `403 PERSON_ONLY`.
+
+- `POST /conversations/{id}/diff-anchor` với `{version: 1, binding, headSha, digest, taskId, lineId?}` cho biết đang mở
+  thay đổi nào và, khi có `lineId`, đang chỉ dòng nào. Mã dòng là `patchLineId(digest, path, line)`. Node tự đọc bản vá
+  của đúng phiên bản đó, qua cùng các bước kiểm tra như `selected-patch`, và giữ dòng nó tìm thấy ở đó. `anchored` trả
+  dòng đó kèm nội dung; `watching` là chưa chỉ dòng nào; `changed` là thay đổi nay đã ở phiên bản khác, còn `no-line` là
+  phiên bản này không có dòng đó. `changed`, `no-line` và `unavailable` bỏ luôn dòng đang giữ. Nội dung dòng do client
+  gửi lên bị từ chối như mọi trường thừa khác (`400`).
+- `GET` trả `line` đang giữ và kết cục của câu nói gần nhất về dòng đó (`heard`: `asking`, `sent`, `declined`, `stale`
+  `unavailable` hoặc `expired`). `asking` chỉ được báo khi một tiếng "đúng" còn được nhận. `DELETE` quên cả hai. Chúng
+  chỉ nằm trong bộ nhớ của node, tối đa mười phút.
+- Khi đang mở một thay đổi, câu gõ hay câu nói có "dòng này" được đối chiếu với thay đổi tại đúng lúc đó. Chỉ một câu rõ
+  ràng là một trong vài câu hỏi trọn vẹn ("what does this line do?", "giải thích dòng này") mới đi thẳng vào lượt của
+  model, kèm dòng trong phần dữ liệu. Mọi câu khác được coi là yêu cầu: được đọc lại kèm dòng trước, và chỉ đi vào lượt
+  của model sau khi người dùng nói "đúng"; nói "không" thì không sửa gì. Tiếng "đúng" chỉ được nhận khi câu đọc lại ấy
+  vẫn là tin nhắn mới nhất của cuộc trò chuyện: bất cứ gì được ghi vào sau đó, của người dùng, một chương trình, một kênh,
+  một widget hay chính Clark, đều kết thúc lời chờ, vì nó có thể đang hỏi chuyện khác. Một lệnh, một tin nhắn kèm tệp,
+  việc trả lời một thẻ câu hỏi hay thẻ duyệt, `POST /conversations/{id}/stop` và dừng khẩn cấp (`POST /stop`) cũng vậy. Một từ để dừng
+  ("stop", "cancel", "thôi") không bao giờ là câu trả lời mà vẫn dừng đúng thứ nó vốn dừng. Sau hai phút, "đúng" hay
+  "không" đến muộn được host trả lời rằng câu hỏi đã hết hạn. Khi lời chờ đã kết thúc mà không có gì được ghi vào (nút
+  "Không" của tấm xem hay đóng tấm xem, chỉ dòng khác, một lệnh dừng), tiếng "đúng" ngay sau câu đọc lại cũng do host
+  trả lời rằng câu hỏi không còn chờ nữa. Node chỉ giữ câu đọc lại trong bộ nhớ, nên điều này không còn sau khi khởi động lại. Thay đổi đã khác đi thì bị từ chối kèm lý do.
+- Yêu cầu sửa dòng mà kèm tệp, đính vào tin nhắn gõ hay chọn trong lúc nói, thì không được nhận: host trả lời là chưa làm
+  gì, và tệp vẫn ở ô soạn tin. Một câu hỏi trọn vẹn về dòng đó gửi kèm tệp là một lượt bình thường. Yêu cầu sửa dòng gửi
+  bằng `/background …`, có tệp hay không, cũng không được nhận: việc chạy nền chỉ mang theo chữ, nên host trả lời là chưa
+  làm gì.
 
 ### Đọc một hội thoại dài
 
@@ -1643,7 +1674,8 @@ của node.
 vụ, hội thoại (theo tiêu đề, hoặc theo phần đầu tin nhắn đầu tiên khi tiêu đề chỉ là tên mặc định của client) và việc nền
 sau `@`; một thư mục của dự án sau `@<dự án>/`. Tối đa 8 dòng, xếp theo khớp chính xác, rồi khớp đầu, rồi khớp một phần,
 rồi theo loại (lệnh, kỹ năng; hoặc dự án, dịch vụ, hội thoại, việc nền), thứ dùng gần đây lên trước, gõ dấu hay không đều
-được. Khi chưa gõ gì sau `/` hoặc `@`, mỗi loại đều có phần dòng của mình, và phần một loại không dùng hết thì nhường cho
+được. `kind=project` sau `@` chỉ liệt kê dự án, tối đa 20, cho danh sách dự án trên tiêu đề của bố cục sân khấu. Khi chưa
+gõ gì sau `/` hoặc `@`, mỗi loại đều có phần dòng của mình, và phần một loại không dùng hết thì nhường cho
 các loại khác, nên `/` trống luôn liệt kê kỹ năng dù node có bao nhiêu lệnh. Kỹ năng được ghi vào bản nháp thành
 `/<tên>`, hoặc thành `/skill:<tên>` khi `/<tên>` sẽ bị đọc thành một lệnh gạch chéo của node, nên tin nhắn mang kỹ năng
 tên `new` là kỹ năng đó chứ không bao giờ là lệnh `/new`; gõ `/skill:` sau dấu gạch chéo thì chỉ liệt kê kỹ năng. Dòng
@@ -1723,6 +1755,10 @@ sao, và không lưu nội dung tệp hay diff. Phần nào agent không báo th
 lệnh kết thúc và không báo mã thoát. Lượt Claude Code ở `restricted` không có công cụ chạy lệnh hay giữ danh sách bước nên
 không báo cả hai, và một số model của nó không giữ danh sách ở mức quyền nào. Lượt không tồn tại trả
 `404 RUN_NOT_FOUND`, query sai trả `400 INVALID_SCHEMA`. Lượt chạy và những gì nó báo bị xóa cùng hội thoại của chúng.
+
+Ứng dụng vẽ hai route này cùng `GET /work` thành một thẻ cho mỗi agent trên sân khấu, và một màn xem riêng cho một lượt
+chạy. Màn đó mở bằng `/agents`, bằng một câu nói trọn vẹn như “xem các agent”, và bằng app intent `agents.open`, mà
+`control_app` của agent có thể yêu cầu. Nút Dừng ở đó là `POST /work/{taskId}/cancel`, mỗi lần một việc.
 
 `GET /coding-agents/copies` liệt kê các bản sao làm việc mà những agent đó để lại trên máy của node, bản đổi gần nhất
 trước: `{ copies, omitted }`, tối đa 200. Mỗi bản có `copyId`, `project`, `path`, `inUse`, `bytes` (ít nhất chừng đó khi
@@ -1998,13 +2034,13 @@ phần trăm trong `filename*`. Ký tự điều khiển bidi bị bỏ khỏi c
 một tên dài hơn 120 ký tự được rút ngắn ở phần trước phần mở rộng, phần mở rộng luôn được giữ.
 
 **Listing đến từ đâu.** Directory mà một node tìm và cài từ đó được ghép từ các nguồn: file index mà
-`CC_DIRECTORY_INDEX` trỏ tới, từng feed trong `CC_DIRECTORY_MARKETPLACES`, và ClarkCant Marketplace chính thức (bật
-trừ khi `CC_OFFICIAL_MARKETPLACE=off`); thứ tự ưu tiên, cách làm mới và định dạng feed nằm ở
+`CC_DIRECTORY_INDEX` trỏ tới, từng feed trong `CC_DIRECTORY_MARKETPLACES`, các package đi kèm ứng dụng (bật trừ khi
+`CC_BUILTIN_PACKAGES=off`), và ClarkCant Marketplace chính thức (bật trừ khi `CC_OFFICIAL_MARKETPLACE=off`); thứ tự ưu tiên, cách làm mới và định dạng feed nằm ở
 [metadata directory](widget-development.vi.md#18-directory-metadata). Card `marketplace-results` mang
-`origin: { kind, label }` trên mỗi dòng khi card chứa nhiều nguồn (`kind` là `local-file`, `custom-marketplace` hoặc
-`official-marketplace`), và `sources: [{ kind, label, state, fetchedAt?, reason? }]` cho mỗi nguồn chưa trả lời đầy
+`origin: { kind, label }` trên mỗi dòng khi card chứa nhiều nguồn (`kind` là `local-file`, `custom-marketplace`,
+`bundled` hoặc `official-marketplace`), và `sources: [{ kind, label, state, fetchedAt?, reason? }]` cho mỗi nguồn chưa trả lời đầy
 đủ (`state` là `stale`, `not-fetched`, `unreachable`, `unsupported` hoặc `unreadable`). Mỗi dòng còn mang `sourceId`
-(`local`, `official` hoặc `custom-<hash>`), được nút Cài gửi lại. Hash của feed tự cấu hình không tính phần query của
+(`local`, `bundled`, `official` hoặc `custom-<hash>`), được nút Cài gửi lại. Hash của feed tự cấu hình không tính phần query của
 địa chỉ, nên đổi token vẫn giữ nguyên id. `search_directory` nhận thêm `packageId` tuỳ chọn và
 khi đó liệt kê mọi version của gói đó kèm thông tin chi tiết. `POST /packages/install` làm mới một nguồn từ xa một lần
 khi listing không có trong bản sao của node, trả `404 NOT_IN_DIRECTORY` có nêu tên nguồn nào chưa trả lời, và

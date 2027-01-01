@@ -2,7 +2,8 @@
 
 export const FONT = "'Plus Jakarta Sans', system-ui, sans-serif";
 
-function lines(context, text, width) {
+/** The lines a text layer is drawn in: broken at spaces where the next word would pass its width. */
+export function lines(context, text, width) {
   const out = [];
   for (const paragraph of String(text).split("\n")) {
     let line = "";

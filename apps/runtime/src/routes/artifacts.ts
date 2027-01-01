@@ -6,6 +6,7 @@ import {
   artifactFileName,
   artifactNameSchema,
   artifactRefusalStatus,
+  isArtifactExportType,
   machineSurfaceOf,
 } from "@clarkcant/contracts";
 import { getInstance } from "@clarkcant/core";
@@ -112,7 +113,10 @@ function personRoutes(deps: ArtifactRouteDeps): GatewayResponse {
     }
     const blob = readBlob({ dataDir: services.runtime.dataDir, blobPath: record.blobPath });
     if (!blob.ok) return fail(410, "ARTIFACT_BYTES_MISSING", blob.message);
-    const inline = record.mimeType.startsWith("image/") || record.mimeType.startsWith("text/") || record.mimeType === "application/json";
+    // An export type is never drawn in place: an SVG opened as a page would run its script.
+    const inline =
+      !isArtifactExportType(record.mimeType) &&
+      (record.mimeType.startsWith("image/") || record.mimeType.startsWith("text/") || record.mimeType === "application/json");
     return {
       status: 200,
       body: null,
