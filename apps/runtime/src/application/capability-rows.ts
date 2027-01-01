@@ -50,6 +50,11 @@ export function capabilityRow(candidate: CapabilityCandidate, locale: "vi" | "en
       return row(`${candidate.form === "skill" ? say("Kỹ năng đã cài", "Installed skill") : say("Tiện ích mở rộng đã cài", "Installed extension")}${candidate.form === "skill" ? `: ${summary}` : ""}`);
     case "dprov_projects":
       return row(say("Dự án trong thư mục được phép", "A project in an approved folder"));
+    case "dprov_localclis":
+      return row(say(
+        "Công cụ dòng lệnh lập trình có trên máy, Clark chưa chạy thử",
+        "A coding command-line tool on this machine; Clark has not run it",
+      ));
     case "dprov_runtimes":
       return row(say("Trợ lý lập trình đã cài trên máy này", "A coding agent installed on this machine"));
     case "dprov_runtimeinventory": {

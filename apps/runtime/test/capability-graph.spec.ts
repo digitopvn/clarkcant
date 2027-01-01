@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -265,5 +265,32 @@ describe("the resource and capability graph", () => {
     expect(answer.candidates).toHaveLength(1);
     expect(answer.matched).toBe(2);
     expect(JSON.stringify(answer)).not.toContain("/secret/path");
+  });
+});
+
+describe("coding command-line tools on PATH", () => {
+  it("lists a known tool that is there without running it, and claims no path or sign-in", async () => {
+    const node = await nodes.start("graph-local-cli");
+    const bin = mkdtempSync(join(tmpdir(), "cc-local-cli-"));
+    const ran = join(bin, "ran");
+    const name = process.platform === "win32" ? "opencode.exe" : "opencode";
+    writeFileSync(join(bin, name), `#!/bin/sh\ntouch '${ran}'\n`);
+    chmodSync(join(bin, name), 0o755);
+    node.services.codingAgents = createCodingAgentHost(node.services, () => ({ PATH: bin }), []);
+    try {
+      const found = await queryCapabilityGraph(node.services, { need: "opencode" }, now);
+      const tool = found.candidates.find((candidate) => candidate.form === "cli");
+      expect(tool).toMatchObject({
+        source: "local",
+        title: "OpenCode (opencode)",
+        availability: "available",
+        provenance: { providerId: "dprov_localclis", origin: "PATH", trust: "unverified" },
+      });
+      expect(found.candidates.filter((candidate) => candidate.form === "cli")).toHaveLength(1);
+      expect(JSON.stringify(found)).not.toContain(bin);
+      expect(existsSync(ran)).toBe(false);
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
+    }
   });
 });

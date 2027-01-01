@@ -27,6 +27,7 @@ import { getCapability, listCapabilitySummaries, listInstalledPackages, packageP
 import { listPeers, listProjects } from "@clarkcant/storage";
 
 import { readCodingAgents } from "./coding-agents/host.ts";
+import { findLocalCodingClis } from "./coding-agents/local-clis.ts";
 import { directoryListings } from "./directory-candidates.ts";
 import { ownerHostText } from "./host-text.ts";
 import { machineName } from "./machine-names.ts";
@@ -42,9 +43,9 @@ import { nodeToolCatalogue } from "./tool-catalogue.ts";
  * The resource and capability graph: one question, "what could help with X?", over what this node already knows.
  *
  * Read-only. It is computed from the registry, the installed package generations, the tools and services running here,
- * what pi loads, the indexed projects still inside an approved folder, the coding agents found installed and what they say they have, what paired nodes say they will run for this one and
- * what the configured directories list. It keeps no
- * second registry and scans no folder. A candidate is information: nothing here grants, enables or installs, and no
+ * what pi loads, the indexed projects still inside an approved folder, the coding agents found installed and what they say they have, known coding command-line tools on
+ * PATH, what paired nodes say they will run for this one and what the configured directories list. It keeps no
+ * second registry, scans no folder and runs no tool it found on PATH. A candidate is information: nothing here grants, enables or installs, and no
  * setting value, credential, token or file path is read into one.
  *
  * It is the owner's view. A peer is answered by `capabilitySummaryFor`, from that peer's allowance, and never by this.
@@ -336,6 +337,30 @@ export function capabilityGraphProviders(services: CapabilityGraphServices, now:
     };
   });
 
+  // Coding tools on PATH that no adapter handles: looked for by name and never run.
+  const localClis = provider("localclis", ["local"], now, async () => {
+    const env = services.codingAgents?.source();
+    if (env === undefined) return { drafts: [] };
+    const handled = new Set((services.codingAgents?.agents ?? []).map((agent) => agent.adapter.command));
+    return {
+      drafts: findLocalCodingClis(env.PATH ?? env.Path)
+        .filter((cli) => !handled.has(cli.command))
+        .map((cli): Draft => ({
+          key: cli.command,
+          source: "local",
+          form: "cli",
+          title: `${cli.name} (${cli.command})`,
+          summary: `Coding command-line tool found on this machine's PATH. It was not run, so its version and sign-in are not known. Clark cannot hand work to it as to a coding agent; ${
+            cli.startable ? "it can only be run as a command, under the execution policy" : "and this machine cannot start its command file"
+          }.`,
+          availability: cli.startable ? "available" : "unavailable",
+          location: here,
+          origin: "PATH",
+          trust: "unverified",
+        })),
+    };
+  });
+
   // What those agents have of their own. Asked apart from the list of agents, so a slow one costs only its inventory.
   const inventories = provider("runtimeinventory", ["runtime"], now, async () => {
     const agents = services.codingAgents?.agents ?? [];
@@ -411,7 +436,7 @@ export function capabilityGraphProviders(services: CapabilityGraphServices, now:
     };
   });
 
-  return [registered, tools, packages, mcpServers, pi, projects, runtimes, inventories, peers, directory];
+  return [registered, tools, packages, mcpServers, pi, projects, localClis, runtimes, inventories, peers, directory];
 }
 
 /** Lower case without diacritics, so "lịch" and "lich" find each other. */
