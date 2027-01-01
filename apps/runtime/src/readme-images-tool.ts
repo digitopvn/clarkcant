@@ -24,6 +24,7 @@ import { projectOwnerAnswer } from "./project-owner-text.ts";
 import { readmeQuestion } from "./readme-question.ts";
 import { readmeTarget, readmeTexts } from "./readme-target.ts";
 import type { TaskDispatcher } from "./task-dispatch.ts";
+import { refused } from "./tool-outcome.ts";
 
 export type ImageRequest = NonNullable<Extract<IntentOrigin, { kind: "interactive" }>["readmeImages"]>;
 
@@ -326,10 +327,13 @@ export function createReadmeImagesTool(deps: ReadmeImagesToolDeps): ToolDefiniti
         ? `Draft ${result.taskId} already holds exactly these images. No second draft was started.`
         : `Draft ${result.taskId} with exactly these images is still being made or waits for the person. No second draft was started, and it is not finished.` };
       if (result.kind === "foreign") return projectOwnerAnswer(result.foreign, preferredAppIntentLocale(deps.tasks, deps.principalId));
-      if (result.kind === "failed") return { text: "No edit confirmed. Check the task report and that Git tracks the README and it has no local changes." };
-      if (result.kind === "denied") return { text: "No draft started. Current permissions do not allow reading the local project." };
-      return { text: "No draft started. Check permissions and ask the person to clarify the missing project or selection. " +
-        "Do not infer another project, search for files, or use a shell. The request must name one project and its README and attach one to eight PNGs." };
+      if (result.kind === "failed") return refused("README_EDIT_NOT_CONFIRMED", "No edit confirmed. Check the task report and that Git tracks the README and it has no local changes.",
+        "Tell the person, and call again only once that is put right.");
+      if (result.kind === "denied") return refused("PERMISSION_DENIED", "No draft started. Current permissions do not allow reading the local project.",
+        "Tell the person; do not try another way.");
+      return refused("DRAFT_NOT_STARTED", "No draft started. Check permissions and ask the person to clarify the missing project or selection. " +
+        "Do not infer another project, search for files, or use a shell. The request must name one project and its README and attach one to eight PNGs.",
+        "Ask the person, then call again with what they name.");
     },
   };
 }

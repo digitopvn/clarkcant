@@ -24,7 +24,9 @@ import { createAutomationTools } from "../src/automation-tools.ts";
 import { createChannelAdapterRegistry } from "../src/channels/channel-adapter-registry.ts";
 import { startChannelService } from "../src/channels/channel-service.ts";
 import { bindChannelSpace, createExternalConnection } from "../src/channels/channel-setup.ts";
+import { IntentShape2 } from "../../../packages/contracts/src/api/shapes.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
+import { taskDispatchReports } from "../src/task-reporting.ts";
 import { type FakeChannelAdapter, createFakeChannelAdapter } from "./fake-channel-adapter.ts";
 
 /** A standing request's result, told to the channel its envelope names: once, only there, and truthfully. */
@@ -348,5 +350,109 @@ describe("delivery of a standing request's result", () => {
       },
     );
     expect(changed).toMatchObject({ ok: false, code: "AUTOMATION_WIDENING" });
+  });
+});
+
+const LESS = "only tell me when it fails";
+
+describe("narrowing what a standing request leaves in the inbox", () => {
+  const settle = (outcome: "succeeded" | "failed" | "uncertain", taskId: string): void =>
+    taskDispatchReports(services).onSettled({ taskId, conversationId: CONVERSATION, outcome, message: `result of ${taskId}` });
+
+  it("keeps a reminder out of the inbox, and still says it in the conversation", async () => {
+    expect(await create(reminder([{ channel: "inbox", on: ["failed"] }]), "person", LESS)).toContain("inbox only for failed");
+    clock += 61_000;
+    await tick();
+
+    expect(conversationText()).toContain("the private reminder text");
+    expect(notices()).toEqual([]);
+    expect(adapter.sends).toEqual([]);
+    const [intent] = listPersistentIntents(services.runtime.db, services.runtime.identity.ownerPrincipalId);
+    expect(intent?.envelope?.allowedEffects).not.toContain("communication");
+  });
+
+  it("leaves a reminder in the inbox when reports were asked for", async () => {
+    await create(reminder([{ channel: "inbox", on: ["report"] }]), "person", LESS);
+    clock += 61_000;
+    await tick();
+    expect(notices()).toHaveLength(1);
+  });
+
+  it("drops a run's success from the inbox but never its failure or unknown outcome, and keeps the result", async () => {
+    await create(reminder([{ channel: "inbox", on: ["failed"] }]), "person", LESS);
+    for (const index of [1, 2, 3]) insertReminded(index);
+
+    settle("succeeded", "task_past_1");
+    expect(notices()).toEqual([]);
+    expect(conversationText()).toContain("result of task_past_1");
+
+    settle("failed", "task_past_2");
+    settle("uncertain", "task_past_3");
+    expect(notices()).toHaveLength(2);
+  });
+
+  it("lets only the owner's own message narrow it, or change it afterwards", async () => {
+    expect(await create(reminder([{ channel: "inbox", on: ["failed"] }]), "cli-api", LESS)).toContain("Not set up");
+    expect(await create(reminder([{ channel: "conversation", on: ["failed"] }]), "person", LESS)).toContain("Not set up");
+    await create(reminder([{ channel: "inbox", on: ["failed"] }]), "person", LESS);
+    const [intent] = listPersistentIntents(services.runtime.db, services.runtime.identity.ownerPrincipalId);
+    const changed = await call("update_automation", { intentId: intent!.intentId, message: "other words" }, "cli-api");
+    expect(changed).toContain("Not changed");
+  });
+
+  it.each([
+    "do it",
+    "notify me about the plants",
+    "nhắc mình tưới cây rồi báo cáo nhé",
+    "keep me notified",
+    "don't forget to notify me",
+    "don’t stop sending me notifications",
+    "đừng quên báo tôi",
+    "đừng quên thông báo cho mình nhé",
+  ])(
+    "does not narrow on a message that does not ask for less: %s",
+    async (words) => {
+      expect(await create(reminder([{ channel: "inbox", on: ["failed"] }]), "person", words)).toContain("does not ask to be told less");
+      expect(listPersistentIntents(services.runtime.db, services.runtime.identity.ownerPrincipalId)).toEqual([]);
+    },
+  );
+
+  it.each(["only tell me when it fails", "no notifications for this one", "chỉ báo khi lỗi nhé", "đừng thông báo việc này", "keep my notifications down", "keep it out of my inbox"])(
+    "narrows on a message that does: %s",
+    async (words) => {
+      expect(await create(reminder([{ channel: "inbox", on: ["failed"] }]), "person", words)).toContain("inbox only for failed");
+    },
+  );
+
+  it("is narrowed and lifted by an edit, keeping the channel it tells", async () => {
+    await create(reminder([{ channel: bindingId, on: ["report"] }]));
+    const intent = () => listPersistentIntents(services.runtime.db, services.runtime.identity.ownerPrincipalId)[0]!;
+    const edit = (inbox: string[], words: string, origin: "person" | "cli-api" = "person") =>
+      call("update_automation", { intentId: intent().intentId, inbox }, origin, words);
+
+    expect(await edit(["failed"], "rename it")).toContain("does not ask to be told less");
+    expect(await edit(["failed"], LESS, "cli-api")).toContain("Not changed");
+    expect(await edit(["failed"], LESS)).toContain("inbox only for failed");
+    expect(intent().envelope?.deliveryTargets?.map((target) => target.kind)).toEqual(["inbox", "channel"]);
+    expect(await edit(["everything"], "tell me everything again", "cli-api")).toContain("Not changed");
+    expect(await edit(["everything"], "tell me everything again")).not.toContain("inbox only");
+    expect(intent().envelope?.deliveryTargets?.map((target) => target.kind)).toEqual(["channel"]);
+    clock += 61_000;
+    await tick();
+    expect(notices()).toHaveLength(1);
+  });
+
+  it("puts a quiet reminder in the inbox when the conversation could not take it", async () => {
+    await create(reminder([{ channel: "inbox", on: ["failed"] }]), "person", LESS);
+    services.runtime.db.exec("CREATE TEMP TRIGGER no_reply BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT, 'no'); END");
+    clock += 61_000;
+    await tick();
+    expect(notices()).toHaveLength(1);
+  });
+
+  it("is listed in the published shape of an automation", async () => {
+    await create(reminder([{ channel: "inbox", on: ["failed"] }, { channel: bindingId, on: ["report"] }]), "person", `only tell me when it fails, on ${bindingId}`);
+    const [intent] = listPersistentIntents(services.runtime.db, services.runtime.identity.ownerPrincipalId);
+    expect(IntentShape2.safeParse(intent).error).toBeUndefined();
   });
 });

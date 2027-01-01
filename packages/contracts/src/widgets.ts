@@ -265,6 +265,11 @@ export const pinRefreshPolicyRequestSchema = z.strictObject({
   refreshPolicy: z.enum(["on-open", "bounded-interval"]),
 });
 
+/** Whether a pin is open as a live view or waits on the shelf. Presentation only: no data, job or grant changes. */
+export const pinDisplayModeRequestSchema = z.strictObject({
+  displayMode: z.enum(["compact", "expanded"]),
+});
+
 /** Whether a pinned view may be read again now, and how long until it may ask again. */
 export const pinRefreshAnswerSchema = z.strictObject({
   allowed: z.boolean(),

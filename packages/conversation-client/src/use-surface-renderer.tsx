@@ -313,8 +313,8 @@ export function useSurfaceRenderer({
         const held = now.pins.find((entry) => entry.instanceId === instanceId);
         if (held === undefined) return;
         if (displayMode === "expanded" && held.displayMode !== "expanded") {
-          await client.unpin(conversation, held.pinId);
-          applyTimeline((await client.pin(conversation, instanceId, displayMode)).timeline);
+          // The same pin opens, so its refresh grant stays and closing the view puts it back on the shelf.
+          applyTimeline((await client.setPinDisplayMode(conversation, held.pinId, "expanded")).timeline);
           return;
         }
         requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-pin-live="${held.pinId}"] [data-close-live], [data-unpin="${held.pinId}"]`)?.focus());
