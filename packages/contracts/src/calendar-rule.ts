@@ -74,6 +74,15 @@ function knownTimeZone(timezone: string): boolean {
   }
 }
 
+/** The most a schedule's jitter may hold a time back. */
+export const SCHEDULE_JITTER_MAX_MINUTES = 30;
+
+/**
+ * Bounded jitter: each time fires up to this many minutes after it, by an amount fixed for that automation and that
+ * time. For work that reaches a shared service and need not start on the dot. Absent, a time fires when it comes.
+ */
+export const scheduleJitterSchema = z.int().min(1).max(SCHEDULE_JITTER_MAX_MINUTES);
+
 export const calendarScheduleSchema = z.strictObject({
   rrule: z
     .string()
@@ -88,6 +97,7 @@ export const calendarScheduleSchema = z.strictObject({
   startAt: instantSchema.optional(),
   /** Nothing fires after this. */
   endAt: instantSchema.optional(),
+  jitterMinutes: scheduleJitterSchema.optional(),
   /**
    * What happens to a time that passed while the node was not running: `run-once` fires once for it and then waits for
    * the next one; `skip` lets it go. Neither ever fires every missed time.

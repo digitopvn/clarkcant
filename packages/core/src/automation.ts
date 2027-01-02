@@ -24,6 +24,7 @@ import {
   signalInputSchema,
   signalSchema,
   signalTopicSchema,
+  isUsable,
 } from "@clarkcant/contracts";
 import {
   activeIntentsForTopic,
@@ -46,9 +47,9 @@ import {
   transaction,
 } from "@clarkcant/storage";
 
-import { UNRESOLVED, actionEnvelope, intentEnvelope } from "./automation-envelope.ts";
-import { nextCalendarFire } from "./calendar-schedule.ts";
-import { listCapabilitySummaries } from "./capability-registry.ts";
+import { UNRESOLVED, actionEnvelope, intentEnvelope, standingEnvelope } from "./automation-envelope.ts";
+import { jitterBoundMs, jitterOffsetMs, nextCalendarFire } from "./calendar-schedule.ts";
+import { listCapabilitySummaries, getCapability } from "./capability-registry.ts";
 import { advanceResolving, applyTaskEvent, cancelTask, createTask, type TaskServiceDeps } from "./task-service.ts";
 
 /**
@@ -275,16 +276,29 @@ export function nextTimerSlot(schedule: AutomationSchedule, scheduledAt: Instant
 /** How late a calendar time may still fire when its schedule skips missed times: a busy node, not a stopped one. */
 export const MISFIRE_GRACE_MS = 5 * 60_000;
 
-/** The newest slot from `due` up to `now` that is no more than the grace late, if there is one. */
-function latestOnTime(schedule: CalendarSchedule, due: Instant, now: Instant): Instant | undefined {
-  const from = Math.max(Date.parse(due), Date.parse(now) - MISFIRE_GRACE_MS) - 1;
+/** The newest slot from `due` up to `now` whose time to fire came no more than the grace ago, if there is one. */
+function latestOnTime(intentId: string, schedule: { calendar: CalendarSchedule }, due: Instant, now: Instant): Instant | undefined {
+  const from = Math.max(Date.parse(due), Date.parse(now) - MISFIRE_GRACE_MS - jitterBoundMs(schedule)) - 1;
   let latest: Instant | undefined;
-  let slot = nextCalendarFire(schedule, new Date(from).toISOString() as Instant);
+  let slot = nextCalendarFire(schedule.calendar, new Date(from).toISOString() as Instant);
   while (slot !== undefined && Date.parse(slot) <= Date.parse(now)) {
-    latest = slot;
-    slot = nextCalendarFire(schedule, slot);
+    const late = Date.parse(now) - Date.parse(slot) - jitterOffsetMs(intentId, schedule, slot);
+    if (late >= 0 && late <= MISFIRE_GRACE_MS) latest = slot;
+    slot = nextCalendarFire(schedule.calendar, slot);
   }
   return latest;
+}
+
+/** A slot after `due` that has arrived and is still held back by its jitter, so it must not be stepped over. */
+function heldByJitter(intentId: string, schedule: { calendar: CalendarSchedule }, due: Instant, now: Instant): Instant | undefined {
+  if (jitterBoundMs(schedule) === 0) return undefined;
+  const from = Math.max(Date.parse(due), Date.parse(now) - jitterBoundMs(schedule));
+  let slot = nextCalendarFire(schedule.calendar, new Date(from).toISOString() as Instant);
+  while (slot !== undefined && Date.parse(slot) <= Date.parse(now)) {
+    if (Date.parse(slot) + jitterOffsetMs(intentId, schedule, slot) > Date.parse(now)) return slot;
+    slot = nextCalendarFire(schedule.calendar, slot);
+  }
+  return undefined;
 }
 
 /**
@@ -299,11 +313,15 @@ export function fireDueTimers(deps: TaskServiceDeps): { fired: string[] } {
   for (const intent of dueTimerIntents(deps.db, now)) {
     const due = intent.nextFireAt;
     if (due === undefined || intent.schedule === undefined) continue;
+    const schedule = intent.schedule;
+    // `nextFireAt` stays the slot itself; jitter only holds back when it is acted on, so the cadence never drifts.
+    if (Date.parse(due) + jitterOffsetMs(intent.intentId, schedule, due) > Date.parse(now)) continue;
     // A skipping calendar fires the latest time still on time, not the oldest one it slept through.
-    const scheduledAt = "calendar" in intent.schedule && intent.schedule.calendar.misfire === "skip"
-      ? latestOnTime(intent.schedule.calendar, due, now)
-      : due;
-    const next = nextTimerSlot(intent.schedule, due, now);
+    const skipping = "calendar" in schedule && schedule.calendar.misfire === "skip";
+    const scheduledAt = skipping ? latestOnTime(intent.intentId, schedule, due, now) : due;
+    // Looked for after the slot being fired too: a later one that has arrived and is still held back is not missed.
+    const held = skipping ? heldByJitter(intent.intentId, schedule, scheduledAt ?? due, now) : undefined;
+    const next = held ?? nextTimerSlot(schedule, due, now);
     transaction(deps.db, () => {
       if (scheduledAt !== undefined) {
         recordSignalDelivery(deps.db, signalSchema.parse({
@@ -331,6 +349,8 @@ export function fireDueTimers(deps: TaskServiceDeps): { fired: string[] } {
  * ------------------------------------------------------------------ */
 
 export type PreparedRun =
+  /** Closed with the rest of a routine's parked backlog; the caller was told how many through `onBacklogClosed`. */
+  | { kind: "closed"; run: IntentRun }
   | { kind: "remind"; run: IntentRun; intent: PersistentIntent; message: string }
   | { kind: "dispatch"; run: IntentRun; intent: PersistentIntent; taskId: string; capabilityRef: CapabilityRef; executionNodeId: string }
   /**
@@ -366,6 +386,33 @@ export function chooseCapability(deps: TaskServiceDeps, capabilityRef: Capabilit
     (summary) => summary.ref === capabilityRef,
   );
   return usable.find((summary) => summary.executionNodeId === deps.nodeId) ?? usable[0];
+}
+
+/**
+ * This node's own, usable package capability by that ref. No task-runner listing has it: it is one call with typed input,
+ * so only a task parked on exactly that call is carried on with it, by a worker offered nothing else.
+ */
+export function packageCapabilityHere(
+  deps: Pick<TaskServiceDeps, "db" | "nodeId">,
+  capabilityRef: CapabilityRef,
+): { executionNodeId: string } | undefined {
+  const descriptor = getCapability(deps, capabilityRef, deps.nodeId);
+  return descriptor?.providedBy !== undefined && isUsable(descriptor.readiness) ? { executionNodeId: deps.nodeId } : undefined;
+}
+
+/**
+ * What can carry on a parked task a person on this node asked for, if anything can yet. One that names folders needs a
+ * worker that reads them, which a package's capability is not.
+ */
+export function waiterRunner(
+  deps: TaskServiceDeps,
+  task: Pick<TaskRecord, "origin" | "resources">,
+  capabilityRef: CapabilityRef,
+): { executionNodeId: string } | undefined {
+  const runner = chooseCapability(deps, capabilityRef);
+  if (runner !== undefined || (task.resources?.length ?? 0) > 0) return runner;
+  if (task.origin !== undefined && task.origin.kind !== "interactive") return undefined;
+  return packageCapabilityHere(deps, capabilityRef);
 }
 
 /**
@@ -441,6 +488,13 @@ export function prepareIntentRun(
     onAcknowledged?: (task: TaskRecord) => void;
     /** The host can admit an attempt for this local timer only. This never changes registry readiness. */
     localTimerAttempt?: (task: TaskRecord) => boolean;
+    /**
+     * Whether this node's built-in worker can be tried for a routine: loaded here, with a model to work it. Like the
+     * timer attempt it admits one run and never changes registry readiness.
+     */
+    builtInWorkerAttempt?: (capabilityRef: CapabilityRef) => boolean;
+    /** Parked runs of this routine that were closed without being run, once for the whole batch. */
+    onBacklogClosed?: (intent: PersistentIntent, count: number) => void;
   } = {},
 ): PreparedRun {
   const intent = getPersistentIntent(deps.db, run.intentId);
@@ -482,7 +536,7 @@ export function prepareIntentRun(
       task === undefined ? intent.envelope.budget : task.budget,
       task?.origin?.kind === "persistent" ? task.origin.capabilityRefs : action.capabilities,
     );
-    const widening = envelopeWidening(reach, intent.envelope);
+    const widening = envelopeWidening(reach, standingEnvelope(intent.envelope));
     if (widening.length > 0) {
       if (task !== undefined) cancelTask(deps, task.taskId);
       return { kind: "refused", run, intent, widening };
@@ -517,11 +571,17 @@ export function prepareIntentRun(
   const localAttempt = intent.schedule && action.executor === undefined ? context.localTimerAttempt : undefined;
   const choose = (candidate: TaskRecord): { executionNodeId: string } | undefined => {
     if (localAttempt) return localAttempt(candidate) ? { executionNodeId: deps.nodeId } : undefined;
-    return action.executor === undefined ? chooseCapability(deps, capabilityRef) : { executionNodeId: action.executor };
+    if (action.executor !== undefined) return { executionNodeId: action.executor };
+    // The built-in worker is never marked usable by a boot probe, so a routine is admitted to it by the host.
+    return chooseCapability(deps, capabilityRef) ??
+      (context.builtInWorkerAttempt?.(capabilityRef) === true ? { executionNodeId: deps.nodeId } : undefined);
   };
   // Parked on a capability that has since become usable — a worker that finished loading after the node started, most
   // often — goes back to be resolved again, rather than waiting for something that already happened.
   if (task.state === "waiting_capability" && choose(task) !== undefined) {
+    const closed = closeParkedBacklog(deps, intent.intentId);
+    if (closed.size > 0) context.onBacklogClosed?.(intent, closed.size);
+    if (closed.has(run.runId)) return { kind: "closed", run };
     const ready = applyTaskEvent(deps, task.taskId, "capability.ready");
     if (ready.ok) task = ready.task;
   }
@@ -603,6 +663,36 @@ export function prepareIntentRun(
   return { kind: "already-started", run, intent, taskId: task.taskId };
 }
 
+/** How long parked work may wait and still be run once something can run it. */
+export const PARKED_WORK_MAX_AGE_MS = 24 * 60 * 60_000;
+
+/** Whether a parked task has waited too long to be run without being asked for again. */
+export function parkedTooLong(task: Pick<TaskRecord, "updatedAt">, now: Instant): boolean {
+  return Date.parse(now) - Date.parse(task.updatedAt) > PARKED_WORK_MAX_AGE_MS;
+}
+
+/**
+ * Close the parked runs of one routine that are not to be run now that it can run: all but the newest, and the newest
+ * too when it parked more than a day ago. Their tasks are cancelled and the runs marked skipped, never failed.
+ */
+function closeParkedBacklog(deps: TaskServiceDeps, intentId: string): Set<string> {
+  const parked = pendingIntentRuns(deps.db).flatMap((run) => {
+    if (run.intentId !== intentId) return [];
+    const task = getTask(deps.db, run.taskId);
+    return task?.state === "waiting_capability" ? [{ run, task }] : [];
+  });
+  const newest = parked.at(-1);
+  const kept = newest !== undefined && !parkedTooLong(newest.task, deps.now()) ? newest.run.runId : undefined;
+  const closed = new Set<string>();
+  for (const { run, task } of parked) {
+    if (run.runId === kept) continue;
+    cancelTask(deps, task.taskId);
+    setIntentRunState(deps.db, run.runId, "skipped", deps.now(), "skipped: it had been waiting for something to run it");
+    closed.add(run.runId);
+  }
+  return closed;
+}
+
 /** Runs recorded and not yet started, oldest first: what a node resumes after it stopped between the two. */
 export function pendingRuns(deps: Pick<TaskServiceDeps, "db">): IntentRun[] {
   return pendingIntentRuns(deps.db);
@@ -611,7 +701,7 @@ export function pendingRuns(deps: Pick<TaskServiceDeps, "db">): IntentRun[] {
 export function settleIntentRun(
   deps: TaskServiceDeps,
   runId: string,
-  state: "started" | "reminded" | "failed",
+  state: "started" | "reminded" | "failed" | "skipped",
   reason?: string,
 ): void {
   setIntentRunState(deps.db, runId, state, deps.now(), reason);
@@ -807,10 +897,11 @@ export function updateAutomation(
   }
   if (change.do !== undefined && existing.envelope !== undefined) {
     // `communication` added for the host's own channel messages is not the action's to take up.
+    const recorded = standingEnvelope(existing.envelope);
     const bound =
-      existing.envelope.deliveryTargets === undefined
-        ? existing.envelope
-        : { ...existing.envelope, allowedEffects: existing.do.kind === "task" ? existing.do.allowedCategories : [] };
+      recorded.deliveryTargets === undefined
+        ? recorded
+        : { ...recorded, allowedEffects: existing.do.kind === "task" ? existing.do.allowedCategories : [] };
     const widening = envelopeWidening(intentEnvelope(deps.nodeId, change.do, existing.envelope.budget), bound);
     if (widening.length > 0) {
       return {

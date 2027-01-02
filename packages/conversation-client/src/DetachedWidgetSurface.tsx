@@ -251,7 +251,7 @@ export function DetachedFrameView({
   const main = useRef<HTMLElement>(null);
 
   const reattach = (
-    <button type="button" data-detached-release="true" onClick={release}>
+    <button type="button" className="cc-action" data-detached-release="true" onClick={release}>
       {t("widgets.detached.reattach")}
     </button>
   );
@@ -486,7 +486,7 @@ export function DetachedWidgetSurface({ bridge }: { bridge: DetachedBridge }): R
     return (
       <main className="cc-card" data-detached-surface="true" data-detached-error="true">
         <h1 className="cc-card-title">{t("widgets.detached.cannotOpen")}</h1>
-        <button type="button" data-detached-release="true" onClick={() => void bridge.release()}>
+        <button type="button" className="cc-action" data-detached-release="true" onClick={() => void bridge.release()}>
           {t("widgets.detached.reattach")}
         </button>
       </main>
@@ -680,7 +680,7 @@ function DetachedComposition({ bridge, initial, title }: { bridge: DetachedBridg
         {/*
           * Closing the window also releases the lease and returns the instance to the conversation.
           */}
-        <button type="button" data-detached-release="true" onClick={() => void bridge.release()}>
+        <button type="button" className="cc-action" data-detached-release="true" onClick={() => void bridge.release()}>
           {t("widgets.detached.reattach")}
         </button>
       </header>
@@ -698,7 +698,7 @@ function DetachedComposition({ bridge, initial, title }: { bridge: DetachedBridg
         <div data-detached-error="true">
           <p role="alert">{t("widgets.detached.refreshFailed")}</p>
           {bridge.compositionRead !== undefined && (
-            <button type="button" disabled={busy} onClick={() => {
+            <button type="button" className="cc-action" disabled={busy} onClick={() => {
               setBusy(true);
               queue.chain = queue.chain.then(() => refresh(queue.submitted)).finally(() => setBusy(false));
             }}>

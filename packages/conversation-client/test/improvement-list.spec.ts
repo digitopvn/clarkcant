@@ -54,4 +54,16 @@ describe("ImprovementListView", () => {
       "commandCard.improvements.none",
     );
   });
+
+  it("offers each installed agent on each finding, and none where the card cannot act", () => {
+    const answer = {
+      version: 1, checkedAt: "2026-12-31T00:00:00.000Z" as never, windowDays: 30, dismissed: 0,
+      hypotheses: [{ hypothesisId: "a", finding: "Found this", proposedChange: "Try that" } as never],
+    } as const;
+    const props = { t: (key: string) => (key === "commandCard.improvements.handTo" ? "Give to {agent}" : key), agents: ["Claude Code", "Codex"] };
+    const html = renderToStaticMarkup(createElement(ImprovementListView, { ...props, answer: answer as never, onStart: () => undefined }));
+    expect(html).toContain("Give to Claude Code");
+    expect(html).toContain("Give to Codex: Found this");
+    expect(renderToStaticMarkup(createElement(ImprovementListView, { ...props, answer: answer as never }))).not.toContain("Give to");
+  });
 });

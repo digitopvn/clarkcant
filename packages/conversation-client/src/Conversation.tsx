@@ -43,6 +43,7 @@ import { ConversationHeader, SettingsButton } from "./ConversationHeader.tsx";
 import { InboxPanel } from "./inbox/inbox-panel.tsx";
 import { canOpenOtherConversation, reconcileAlreadyRecorded, sanitizeReason, waitingWithoutCard } from "./inbox/inbox-model.ts";
 import { useInboxNoticeActions } from "./inbox/use-inbox-notice-actions.ts";
+import { useSpokenCue } from "./inbox/spoken-cue.ts";
 import { useInboxNotifications } from "./inbox/use-inbox-notifications.ts";
 import { ConversationHeroEmptyState } from "./ConversationHeroEmptyState.tsx";
 import { ConversationComposerBar } from "./ConversationComposerBar.tsx";
@@ -1019,11 +1020,19 @@ export function Conversation({
     for (const key of missing) cardReads.current.set(key, (cardReads.current.get(key) ?? 0) + 1);
     refreshTimeline();
   };
+  const spokenCue = useSpokenCue({
+    locale: localeState.locale,
+    text: localeState.t("inbox.notify.spokenCue"),
+    // Held back while the person is talking, and said when they stop.
+    talking: voiceOpening || (voiceOpen && !voiceOver) || photoMicrophone !== undefined,
+    talkingElsewhere: screens.otherTalks,
+  });
   useInboxNotifications({
     client,
     t: localeState.t,
     windowMode,
-    screens: { tells: screens.tells, canNotify },
+    screens: { tells: screens.tells, attended: screens.attended, canNotify },
+    spoken: spokenCue,
     // A notification leads to what it was about: the inbox opens on that notice or waiting item.
     onOpenInbox: (target) => appIntents.clickIntent("inbox.open", target === undefined ? undefined : { inboxTarget: target }),
     onNoticesArrived: readAgainIn,

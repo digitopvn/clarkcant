@@ -1,5 +1,6 @@
 import { isUsable, nowInstant } from "@clarkcant/contracts";
 import { activeGeneration, getCapability, packageProvidedCapabilities } from "@clarkcant/core";
+import { getTask } from "@clarkcant/storage";
 
 import { stopHolding } from "./application/emergency-stop.ts";
 import { resumeTasksWaitingOnCapability } from "./capability-waiters.ts";
@@ -21,15 +22,53 @@ export type GapResumeServices = ContinuationServices &
   Pick<NodeServices, "peerDelivery" | "search"> &
   Partial<Pick<NodeServices, "serviceHost">>;
 
-/** Why the installed package cannot be used yet, or undefined when it can. */
+/** Why an installed package cannot be used yet. */
+type Unready =
+  | { kind: "not-active" }
+  | { kind: "consent"; refs: string }
+  | { kind: "service"; state: string }
+  | { kind: "unusable"; refs: string };
+
+/** Why the installed package cannot be used yet, for the model, or undefined when it can. */
 export async function notReady(
+  services: Parameters<typeof unready>[0],
+  answer: Parameters<typeof unready>[1],
+): Promise<string | undefined> {
+  const why = await unready(services, answer);
+  switch (why?.kind) {
+    case undefined: return undefined;
+    case "not-active": return "the installed version is not the active one";
+    case "consent": return `the user still has to approve ${why.refs}`;
+    case "service": return `its service is ${why.state}`;
+    case "unusable": return `${why.refs} is not ready to use`;
+  }
+}
+
+/** The same reason as a sentence of the owner's own language: said to the person, so no English is set inside it. */
+function waitingSentence(packageId: string, why: Unready | undefined, english: boolean): string {
+  if (why?.kind === "service" && (why.state === "starting" || why.state === "restarting")) {
+    return english
+      ? `${packageId} is installed and its service is still starting. The task runs by itself once the service is ready.`
+      : `Đã cài ${packageId}, dịch vụ của gói đang khởi động. Việc sẽ tự chạy khi dịch vụ sẵn sàng.`;
+  }
+  if (why?.kind === "consent") {
+    return english
+      ? `${packageId} is installed, but you still have to allow ${why.refs}, so the task is still waiting.`
+      : `Đã cài ${packageId}, nhưng bạn còn phải cho phép ${why.refs}, nên việc vẫn đang chờ.`;
+  }
+  return english
+    ? `${packageId} is installed, but what the task needs is not usable yet, so the task is still waiting. It runs by itself once that is usable.`
+    : `Đã cài ${packageId}, nhưng thứ việc này cần chưa dùng được nên việc vẫn đang chờ. Khi dùng được, việc sẽ tự chạy.`;
+}
+
+async function unready(
   services: {
     runtime: { db: GapResumeServices["runtime"]["db"]; identity: { nodeId: string } };
     conductor: Pick<GapResumeServices["conductor"], "newId">;
     serviceHost?: Pick<NonNullable<GapResumeServices["serviceHost"]>, "reconcile" | "status"> | undefined;
   },
   answer: { packageId: string; version: string; pendingCapabilities: readonly { ref: string }[] },
-): Promise<string | undefined> {
+): Promise<Unready | undefined> {
   const { db, identity } = services.runtime;
   const registry = { db, nodeId: identity.nodeId };
   const active = activeGeneration(
@@ -37,22 +76,22 @@ export async function notReady(
     answer.packageId,
     identity.nodeId,
   );
-  if (active === undefined || active.version !== answer.version) return "the installed version is not the active one";
+  if (active === undefined || active.version !== answer.version) return { kind: "not-active" };
   if (answer.pendingCapabilities.length > 0) {
-    return `the user still has to approve ${answer.pendingCapabilities.map((pending) => pending.ref).join(", ")}`;
+    return { kind: "consent", refs: answer.pendingCapabilities.map((pending) => pending.ref).join(", ") };
   }
   await services.serviceHost?.reconcile();
   const stopped = (services.serviceHost?.status() ?? []).find(
     (service) => service.packageId === answer.packageId && service.state !== "running",
   );
-  if (stopped !== undefined) return `its service is ${stopped.state}`;
+  if (stopped !== undefined) return { kind: "service", state: stopped.state };
   const unusable = packageProvidedCapabilities(registry)
     .filter((entry) => entry.generation === active.generationId)
     .filter((entry) => {
       const descriptor = getCapability(registry, entry.ref, identity.nodeId);
       return descriptor === undefined || !isUsable(descriptor.readiness);
     });
-  return unusable.length === 0 ? undefined : `${unusable.map((entry) => entry.ref).join(", ")} is not ready to use`;
+  return unusable.length === 0 ? undefined : { kind: "unusable", refs: unusable.map((entry) => entry.ref).join(", ") };
 }
 
 /**
@@ -65,11 +104,13 @@ async function resumeParkedTask(
   packageId: string,
   answer: InstallApprovalDecisionOutcome,
 ): Promise<void> {
-  let why: string | undefined;
+  let why: Unready | undefined;
   if (answer.ok && answer.decision === "granted") {
     await services.serviceHost?.reconcile();
     if (resumeTasksWaitingOnCapability(services).some((task) => task.conversationId === gap.conversationId)) return;
-    why = await notReady(services, answer);
+    why = await unready(services, answer);
+    // The service may have come up while it was being looked at, and taken the task with it.
+    if (gap.plan.taskId !== undefined && getTask(services.runtime.db, gap.plan.taskId)?.state !== "waiting_capability") return;
   }
   const english = ownerLocale(services.runtime) === "en";
   const said =
@@ -78,9 +119,7 @@ async function resumeParkedTask(
         ? `You said no to ${packageId}, so the task is still waiting and has not run.`
         : `Bạn không đồng ý cài ${packageId}, nên việc vẫn đang chờ và chưa chạy.`
       : answer.ok
-        ? english
-          ? `${packageId} is installed, but the task is still waiting${why === undefined ? "" : `: ${why}`}.`
-          : `Đã cài ${packageId} nhưng việc vẫn đang chờ${why === undefined ? "" : `: ${why}`}.`
+        ? waitingSentence(packageId, why, english)
         : english
           ? `${packageId} was not installed (${answer.code}), so the task is still waiting.`
           : `Chưa cài được ${packageId} (${answer.code}), nên việc vẫn đang chờ.`;

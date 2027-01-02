@@ -7,6 +7,7 @@ import { getPersistentIntent, getSignalDelivery, getTask, migrate, openDatabase,
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { createAutomation, fireDueTimers, matchDueSignals, prepareIntentRun, updateAutomation } from "../src/index.ts";
+import { jitterOffsetMs } from "../src/calendar-schedule.ts";
 
 const NODE = nodeIdSchema.parse("node_a");
 const PRINCIPAL = "prin_owner";
@@ -90,6 +91,83 @@ describe("calendar timers", () => {
   });
 });
 
+describe("bounded jitter", () => {
+  const jittered = (misfire: "run-once" | "skip", rrule = "FREQ=DAILY;BYHOUR=8;BYMINUTE=0"): AutomationSchedule => ({
+    calendar: { rrule, timezone: "UTC", misfire, jitterMinutes: 30 },
+  });
+  const restart = (): void => {
+    db.close();
+    db = openDatabase({ path: join(root, "node.sqlite") });
+    migrate(db);
+  };
+
+  it("holds a slot back by the same bounded amount across a restart, and keeps the slot as the cadence", () => {
+    const intent = create(jittered("run-once"));
+    const slot = "2027-01-01T08:00:00.000Z" as Instant;
+    expect(intent.nextFireAt).toBe(slot);
+    const offset = jitterOffsetMs(intent.intentId, intent.schedule!, slot);
+    expect(offset).toBeGreaterThanOrEqual(0);
+    expect(offset).toBeLessThanOrEqual(30 * 60_000);
+    clock = Date.parse(slot) + offset - 1_000;
+    expect(fireDueTimers(deps()).fired).toEqual([]);
+    restart();
+    expect(jitterOffsetMs(intent.intentId, intent.schedule!, slot)).toBe(offset);
+    clock = Date.parse(slot) + offset;
+    expect(fireDueTimers(deps()).fired).toEqual([intent.intentId]);
+    expect(fireDueTimers(deps()).fired).toEqual([]);
+    const [run] = matchDueSignals(deps()).runs;
+    expect(getSignalDelivery(db, run!.signalId)?.signal.occurredAt).toBe(slot);
+    expect(getPersistentIntent(db, intent.intentId)?.nextFireAt).toBe("2027-01-02T08:00:00.000Z");
+  });
+
+  it("stays a minute short of the following slot", () => {
+    const schedule = jittered("run-once", "FREQ=DAILY;BYHOUR=8;BYMINUTE=0,2");
+    for (let i = 0; i < 40; i += 1) {
+      expect(jitterOffsetMs(`intent_${String(i)}`, schedule, "2027-01-01T08:00:00.000Z" as Instant)).toBeLessThanOrEqual(60_000);
+    }
+  });
+
+  it("counts the skip grace from the held-back time", () => {
+    const intent = create(jittered("skip"));
+    const slot = "2027-01-01T08:00:00.000Z" as Instant;
+    clock = Date.parse(slot) + jitterOffsetMs(intent.intentId, intent.schedule!, slot) + 4 * 60_000;
+    expect(fireDueTimers(deps()).fired).toEqual([intent.intentId]);
+  });
+
+  it("does not step over a slot still held back after sleeping through an earlier one", () => {
+    const intent = create(jittered("skip"));
+    const today = "2027-01-02T08:00:00.000Z" as Instant;
+    const offset = jitterOffsetMs(intent.intentId, intent.schedule!, today);
+    if (offset === 0) return;
+    clock = Date.parse(today);
+    expect(fireDueTimers(deps()).fired).toEqual([]);
+    expect(getPersistentIntent(db, intent.intentId)?.nextFireAt).toBe(today);
+    clock = Date.parse(today) + offset;
+    expect(fireDueTimers(deps()).fired).toEqual([intent.intentId]);
+  });
+
+  it("keeps a later slot still held back when the same late tick fires an earlier one", () => {
+    const intent = create(jittered("skip", "FREQ=DAILY;BYHOUR=8;BYMINUTE=0,2"));
+    const first = "2027-01-01T08:00:00.000Z" as Instant;
+    const second = "2027-01-01T08:02:00.000Z" as Instant;
+    const held = jitterOffsetMs(intent.intentId, intent.schedule!, second);
+    expect(held).toBeGreaterThan(0);
+    clock = Date.parse(second);
+    expect(Date.parse(first) + jitterOffsetMs(intent.intentId, intent.schedule!, first)).toBeLessThanOrEqual(clock);
+    expect(fireDueTimers(deps()).fired).toEqual([intent.intentId]);
+    expect(getPersistentIntent(db, intent.intentId)?.nextFireAt).toBe(second);
+    clock += held;
+    expect(fireDueTimers(deps()).fired).toEqual([intent.intentId]);
+  });
+
+  it("refuses jitter as wide as its interval", () => {
+    expect(createAutomation(deps(), {
+      principalId: PRINCIPAL, conversationId: "conv_1", summary: "s", schedule: { everyMinutes: 5, jitterMinutes: 5 },
+      do: { kind: "remind", message: "x" },
+    })).toMatchObject({ ok: false, code: "AUTOMATION_INVALID" });
+  });
+});
+
 describe("the envelope a standing task is held to", () => {
   const task = (path: string, access: "read" | "write" = "read"): IntentAction => ({
     kind: "task", goal: "look", resources: [{ kind: "folder", path, access }], allowedCategories: ["read"],
@@ -110,6 +188,7 @@ describe("the envelope a standing task is held to", () => {
     expect(intent.envelope).toEqual({
       version: 1,
       resources: [{ kind: "folder", path: realpathSync.native(join(root, "given")), access: "read" }],
+      capabilities: ["project.file.read@1"],
       allowedEffects: ["read"],
       executor: { nodeIds: [NODE] },
     });
@@ -171,6 +250,18 @@ describe("the envelope a standing task is held to", () => {
     putPersistentIntent(db, { ...intent, envelope: { ...intent.envelope!, resources: [] } });
     expect(prepareIntentRun(deps(), run)).toMatchObject({ kind: "refused" });
     expect(getTask(db, run.taskId)?.state).toBe("cancelled");
+  });
+
+  it("refuses a run that needs a capability the envelope does not give, and reads an older envelope from its folders", () => {
+    mkdirSync(join(root, "given"));
+    const intent = create(schedule, task(join(root, "given"), "write"));
+    expect(intent.envelope?.capabilities).toEqual(["project.code.change@1", "project.file.read@1", "project.command.run@1"]);
+    const { capabilities: _named, ...older } = intent.envelope!;
+    putPersistentIntent(db, { ...intent, envelope: older });
+    const run = due();
+    expect(prepareIntentRun(deps(), run).kind).toBe("parked");
+    putPersistentIntent(db, { ...intent, envelope: { ...older, capabilities: ["project.file.read@1" as never] } });
+    expect(prepareIntentRun(deps(), run)).toMatchObject({ kind: "refused" });
   });
 
   it("lets an edit narrow but not widen", () => {

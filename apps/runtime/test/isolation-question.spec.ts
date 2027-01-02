@@ -416,6 +416,24 @@ describe("a background task that reaches a command this computer cannot isolate"
     expect(ran).toEqual([]);
   });
 
+  it("refuses the command of a routine that only the built-in worker may run, rather than asking", async () => {
+    dispatcher();
+    const { runtime } = services;
+    registerCapability({ db: runtime.db, nodeId: runtime.identity.nodeId }, {
+      ...CONTROLLED_CODE_TASK, executionNodeId: runtime.identity.nodeId as never,
+      readiness: { installed: true, loaded: true, authenticated: false, authorized: false, healthy: false },
+    });
+    const taskId = start(conversation("A routine"));
+    await expect.poll(() => answers.length, { timeout: 5_000 }).toBeGreaterThan(0);
+    await services.taskDispatch!.drain(5_000);
+
+    expect(answers[0]).toMatchObject({ kind: "refused" });
+    expect(answers[0]!.text).toContain("needs a person");
+    expect(ran).toEqual([]);
+    expect(stateOf(taskId)).not.toBe("waiting_approval");
+    expect(approvalOf(taskId)).toBeUndefined();
+  });
+
   it("still refuses at once what needs a person for another reason", async () => {
     dispatcher({
       runWorker: async (options) => {

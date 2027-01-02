@@ -67,6 +67,8 @@ export function BackgroundSessionsMark({
   const t = useT();
   const [state, setState] = useState<BackgroundState>({ running: 0, queued: 0, sessions: [] });
   const [agents, setAgents] = useState<readonly WorkEntry[]>([]);
+  /** Where each of Clark's own pieces of work was asked, as the work list has it. */
+  const [askedIn, setAskedIn] = useState<ReadonlyMap<string, string>>(new Map());
   const [asked, setAsked] = useState(0);
   const again = useCallback(() => setAsked((count) => count + 1), []);
   const seen = useRef<readonly WorkEntry[]>([]);
@@ -85,6 +87,7 @@ export function BackgroundSessionsMark({
             const changed = movedIn(seen.current, now);
             seen.current = now;
             setAgents(now);
+            setAskedIn(new Map(work.flatMap((entry) => (entry.kind === "background" && entry.conversationId !== undefined ? [[entry.workId, entry.conversationId]] : []))));
             if (changed.length > 0) moved.current?.(changed);
           },
           // What an agent was at a moment ago is not what it is at now, so nothing is said of it until the node answers.
@@ -121,15 +124,26 @@ export function BackgroundSessionsMark({
         )}
       </span>
       <ul className="cc-bg-list" data-background-list="true">
-        {open.map((session) => (
-          <li key={session.sessionId} data-background-status={session.status}>
-            <span data-background-title="true">{session.title}</span>
-            <span className="cc-freshness">
-              {t(session.status === "queued" ? "shell.background.queuedSuffix" : "shell.background.runningSuffix")}
-            </span>
-            <PutOnCanvas result={{ thing: { kind: "background-work", workId: session.sessionId } }} />
-          </li>
-        ))}
+        {open.map((session) => {
+          const elsewhere = askedElsewhere({ conversationId: askedIn.get(session.sessionId) }, conversationId);
+          return (
+            <li key={session.sessionId} data-background-status={session.status} data-background-work={session.sessionId}>
+              <span data-background-title="true">{session.title}</span>
+              <span className="cc-freshness">
+                {t(session.status === "queued" ? "shell.background.queuedSuffix" : "shell.background.runningSuffix")}
+              </span>
+              <div className="cc-card-actions">
+                <StopWork client={client} workId={session.sessionId} title={session.title} onStopped={again} />
+                {onOpenConversation !== undefined && elsewhere !== undefined && (
+                  <button type="button" className="cc-action" data-open-conversation={elsewhere} onClick={() => onOpenConversation(elsewhere)}>
+                    {t("inbox.openConversation")}
+                  </button>
+                )}
+                <PutOnCanvas result={{ thing: { kind: "background-work", workId: session.sessionId } }} />
+              </div>
+            </li>
+          );
+        })}
         {agents.map((entry) => {
           const elsewhere = askedElsewhere(entry, conversationId);
           return (

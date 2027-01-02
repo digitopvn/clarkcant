@@ -28,7 +28,8 @@ import {
   subscribeDesktopNotifyStatus,
 } from "../inbox/desktop-notify-status.ts";
 import { effectCategoryLabels } from "../inbox/inbox-model.ts";
-import { useT } from "../i18n/locale-context.tsx";
+import { useLocale, useT } from "../i18n/locale-context.tsx";
+import { useLocalVoice } from "../memory/speak-name.ts";
 import { askedByKey } from "../turn-origin-words.ts";
 import type { MessageKey } from "../i18n/messages.ts";
 
@@ -476,6 +477,7 @@ function requestWebPermission(NotificationApi: typeof Notification): Promise<Not
  */
 function InboxNotificationSettingsReady({ prefs, value }: { prefs: PreferencesHandle; value: InboxNotificationsPreference }): ReactElement {
   const t = useT();
+  const canSpeak = useLocalVoice(useLocale()) !== undefined;
   const pending = prefs.pending === INBOX_NOTIFICATIONS_KEY;
   // Every control in this section writes the same preference key, and `usePreferences` serializes writes to one
   // in-flight request per key — a second click before the first resolves would otherwise send a patch built on
@@ -633,6 +635,19 @@ function InboxNotificationSettingsReady({ prefs, value }: { prefs: PreferencesHa
         </p>
       )}
 
+      <SettingsRow
+        label={t("settings.control.notifications.spoken.label")}
+        description={`${t("settings.control.notifications.spoken.description")}${value.spoken && !canSpeak ? ` ${t("settings.control.notifications.spoken.noVoice")}` : ""}`}
+      >
+        <ToggleSwitch
+          name="inbox-notify-spoken"
+          label={t("settings.control.notifications.spoken.label")}
+          checked={value.spoken}
+          pending={pending}
+          onChange={(next) => write({ spoken: next })}
+          {...(pendingReason === undefined ? {} : { disabledReason: pendingReason })}
+        />
+      </SettingsRow>
       <SettingsRow
         label={t("settings.control.notifications.quietHours.label")}
         description={t("settings.control.notifications.quietHours.description")}

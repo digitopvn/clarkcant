@@ -118,7 +118,8 @@ describe("what the host says about the pull request, whatever the worker said", 
       repository: "digitopvn/clarkcant", branch: input.branch, hypothesisId: input.hypothesisId, env: {},
       run: (args) => {
         calls.push(args);
-        return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
+        if (answer instanceof Error) return Promise.reject(answer);
+        return Promise.resolve(args[0] === "api" ? JSON.stringify({ default_branch: "main" }) : answer);
       },
     });
     return { check, calls };
@@ -126,12 +127,12 @@ describe("what the host says about the pull request, whatever the worker said", 
 
   it("asks for this branch only, and reports the draft, its checks and what its description lacks", async () => {
     const { check, calls } = ask(JSON.stringify([{
-      url: "https://github.com/digitopvn/clarkcant/pull/42", isDraft: true, state: "OPEN",
+      url: "https://github.com/digitopvn/clarkcant/pull/42", isCrossRepository: false, baseRefName: "main", isDraft: true, state: "OPEN",
       body: "Evidence: assistant-failed:rt_one",
       statusCheckRollup: [{ conclusion: "SUCCESS" }, { conclusion: "FAILURE" }, { state: "PENDING" }],
     }]));
     const found = await check;
-    expect(calls[0]?.slice(0, 6)).toEqual(["pr", "list", "--repo", "digitopvn/clarkcant", "--head", input.branch]);
+    expect(calls[1]?.slice(0, 8)).toEqual(["pr", "list", "--repo", "digitopvn/clarkcant", "--head", input.branch, "--base", "main"]);
     expect(found).toMatchObject({ kind: "found", draft: true, body: "incomplete", checks: { passed: 1, failed: 1, pending: 1 } });
     expect(pullRequestText(found, input.branch, "en")).toContain("https://github.com/digitopvn/clarkcant/pull/42");
   });
@@ -139,6 +140,6 @@ describe("what the host says about the pull request, whatever the worker said", 
   it("says there is none, or that it could not ask, and never takes another repository's address", async () => {
     expect(await ask("[]").check).toEqual({ kind: "none" });
     expect(await ask(new Error("gh is not installed")).check).toEqual({ kind: "unchecked" });
-    expect(await ask(JSON.stringify([{ url: "https://github.com/someone/else/pull/1" }])).check).toEqual({ kind: "unchecked" });
+    expect(await ask(JSON.stringify([{ url: "https://github.com/someone/else/pull/1", isCrossRepository: false, baseRefName: "main" }])).check).toEqual({ kind: "unchecked" });
   });
 });

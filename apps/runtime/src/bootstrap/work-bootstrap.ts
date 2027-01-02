@@ -218,6 +218,7 @@ export function recoverNodeTasks(services: NodeServices, nodeBootId: string): Wo
         workId: run.workId,
         attempt: run.attempt + 1,
         backend: "pi-coding-agent",
+        ...(run.maxTokens === undefined ? {} : { maxTokens: run.maxTokens }),
       });
       return !("refusal" in started);
     },
@@ -229,6 +230,7 @@ export function recoverNodeTasks(services: NodeServices, nodeBootId: string): Wo
         workId: run.workId,
         attempt: run.attempt,
         backend: "pi-durable",
+        ...(run.maxTokens === undefined ? {} : { maxTokens: run.maxTokens }),
       });
       return !("refusal" in started);
     },

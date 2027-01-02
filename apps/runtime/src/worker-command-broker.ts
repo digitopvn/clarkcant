@@ -8,6 +8,7 @@ import {
   type TaskServiceDeps,
   decideExecution,
   guardrailCovers,
+  intentCovers,
   decideWithGrants,
   markEffectUnknown,
   prepareEffect,
@@ -354,6 +355,11 @@ export function createWorkerCommandBroker(input: {
             request.secretRef === undefined ? { kind: "command", command: envelope.command, cwd: envelope.cwd } : undefined,
           );
     if (decision.kind === "deny") return refuse(`refused: ${decision.reason}; nothing was run`);
+    // A routine is held to the effects it was given: a rule that lets a category run unasked does not give it to one.
+    if (decision.kind === "execute" && input.intent.kind === "persistent" && envelope.effectCategory !== "read" &&
+        !intentCovers(input.intent, envelope.effectCategory)) {
+      return refuse(`not run: this routine was not given ${envelope.effectCategory} effects; nothing was run`);
+    }
 
     let guarded = envelope;
     if (guardrailCovers(policy, envelope)) {

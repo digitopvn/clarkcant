@@ -1054,6 +1054,7 @@ export function startBackgroundWork(
     conversationId,
     title,
     requestText: text,
+    ...(maxTokens === undefined ? {} : { maxTokens }),
     backend,
     onDequeued: () => {
       if (backend === "pi-durable" && options.workId !== undefined) void pilot?.stop(options.workId).catch(() => undefined);
@@ -1170,7 +1171,10 @@ export function retryBackgroundWork(
   if (!claimWorkRunRetry(db, workId, retryWorkId)) {
     return { ok: false, status: 409, code: "ALREADY_RETRIED", message: say.retryAlreadyDone };
   }
-  const started = startBackgroundWork(services, principal, at, conversationId, run.requestText, { workId: retryWorkId });
+  const started = startBackgroundWork(services, principal, at, conversationId, run.requestText, {
+    workId: retryWorkId,
+    ...(run.maxTokens === undefined ? {} : { maxTokens: run.maxTokens }),
+  });
   if ("refusal" in started) {
     releaseWorkRunRetry(db, workId, retryWorkId);
     return started.busy === true

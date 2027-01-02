@@ -40,6 +40,7 @@ import {
   decideExecution,
   decideScheduledEdit,
   executionIntentOf,
+  intentCovers,
   turnOriginOfIntent,
   getCapability,
   readExecutionPolicy,
@@ -49,6 +50,7 @@ import {
   requestApproval,
   actionEnvelope,
   resolvedFolder,
+  standingEnvelope,
   runDispatchedTask,
   type CancelTaskResult,
   type ConductorDeps,
@@ -59,6 +61,7 @@ import {
 import {
   CONTROLLED_CODE_TASK,
   READ_FILE_QUESTION,
+  RUN_PROJECT_COMMAND,
   captureManagedDiff,
   checkManagedDiff,
   ensureManagedWorktree,
@@ -83,11 +86,14 @@ import { GITHUB_TOKEN_SECRET_NAME } from "@clarkcant/signal-sources";
 
 import { commandEnvironment } from "./child-env.ts";
 import { coreImprovementCommandRefusal, evidenceOf, PR_BODY_FILE } from "./core-improvement.ts";
-import { type RunGh, checkPullRequest, pullRequestNews, pullRequestText, runGh } from "./core-improvement-pull-request.ts";
+import {
+  type PullRequestCheck, type RunGh, checkedSteps, checkPullRequest, claimsText, pullRequestNews, pullRequestText, runGh,
+} from "./core-improvement-pull-request.ts";
 import {
   type PublishPayload, type RunGit, heldText, publicationDescription, publishDigest, publishPayload, reviewImprovement, sendImprovement,
 } from "./core-improvement-publish.ts";
 import { madeReadmeDraft } from "./delegated-inputs.ts";
+import { FOLDER_RECHECK_MS, type HeldFolder, movedFolder } from "./run-folders.ts";
 import { hostText } from "./host-text.ts";
 import type { BackgroundFallback } from "./model-turn.ts";
 import type { CommandToolDeps } from "./node-tools.ts";
@@ -468,7 +474,9 @@ export type PlacedInputs =
 type RootPlan =
   | { ok: true; read: string[]; write: string[]; repositories: string[]; scoped: boolean;
       /** For a standing run: where each named repository was found to lead. */
-      checkedRepositories?: ReadonlyMap<string, string> }
+      checkedRepositories?: ReadonlyMap<string, string>;
+      /** The folders of a standing or delegated run, to be followed again while it goes on. */
+      held?: HeldFolder[] }
   | { ok: false; refusal: DispatchRefusal };
 
 /** How often, and for how long after the run, the pull request of work on ClarkCant is followed. */
@@ -478,6 +486,12 @@ const FOLLOWED_FOR_MS = 14 * 86_400_000;
 export interface TaskDispatcher {
   /** Evaluate a local scheduled project before consuming its pending run. */
   scheduledProjectWait?: (task: TaskRecord, resume?: () => void) => ScheduledWait | "checking" | undefined;
+  /**
+   * Whether the built-in worker may be tried for a routine: a worker loaded the pack on this node and there is a model
+   * to work it. Not a claim that it is authorized; each run is still held to its folders, effects, capabilities and the
+   * execution policy.
+   */
+  builtInWorkerReady?: (capabilityRef: string) => boolean;
   /**
    * Queue one task for execution, honouring the concurrency cap. Never throws: failures settle the task
    * instead. Returns whether the task was actually queued - `false` when this node refused it outright
@@ -494,6 +508,8 @@ export interface TaskDispatcher {
    * Returns the number of running tasks reached, counting each task once.
    */
   stopAll(): number;
+  /** How the host reaches GitHub for work on ClarkCant: the person's own `gh` sign-in or token. */
+  githubAccess?(): { env: Record<string, string>; gh?: RunGh; git?: RunGit };
   /** Push the reviewed commit the owner approved on its card, and open the draft pull request. */
   publishApproved(payload: PublishPayload): Promise<MessageBlock[]>;
   /** The owner said no: written down, and the work stays where it is. */
@@ -1207,7 +1223,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       browserSites = sites;
     }
 
-    const plan = planRoots(task);
+    const plan = planRoots(task, job.capabilityRef);
     if (!plan.ok) {
       freeLease();
       await refuse(job, plan.refusal);
@@ -1220,6 +1236,18 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         scheduledProjectWait(deps, task, "started"))) {
       freeLease();
       await refuse(job, changedSchedule);
+      return;
+    }
+
+    // A standing run is briefed with no more than its envelope gives. A routine with no folder was held to it above.
+    const standing = task.origin?.kind === "persistent" && task.origin.capabilityRefs === undefined
+      ? getPersistentIntent(deps.conductor.db, task.origin.intentId)?.envelope
+      : undefined;
+    const givenRefs = standing === undefined ? undefined : new Set<string>(standingEnvelope(standing).capabilities ?? []);
+    const offered = (refs: readonly string[]): string[] => refs.filter((ref) => givenRefs?.has(ref) ?? true);
+    if (givenRefs !== undefined && !givenRefs.has(job.capabilityRef)) {
+      freeLease();
+      await refuse(job, { code: "capability-not-given", ref: job.capabilityRef });
       return;
     }
 
@@ -1260,7 +1288,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       await refuse(job, invalidCapture);
       return;
     }
-    const routineRefs = task.origin?.kind === "persistent" ? task.origin.capabilityRefs : undefined;
+    const routineRefs = capabilityOnlyRefs(task, job.capabilityRef);
     const galleryHost = deps.readmeImages;
     const invalidDraft = { code: "worker-failed", check: "draft", detail: README_DRAFT_FAILURES.source } as const;
     const draftRefusal = (): DispatchRefusal => stopped.aborted ? { code: "stopped-before-start" } : invalidDraft;
@@ -1321,6 +1349,13 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       return;
     }
     const intent = executionIntentOf(task.origin);
+    const routine = task.origin?.kind === "persistent" && !scheduled;
+    /*
+     * A routine let run only because the built-in worker can, with no provider having answered for the capability.
+     * Nothing it may do unattended is asked about: where the policy or an unconfined command would ask, it is refused.
+     */
+    const builtInRoutine = routine &&
+      getCapability(deps.conductor, job.capabilityRef as CapabilityRef, job.executionNodeId)?.readiness.authorized !== true;
     // Who asked for this task — a turn's origin, an automation, a peer — for the activity record of what it ran.
     const askedBy = turnOriginOfIntent(task.origin);
     /** How the gate below let a browser task on; undefined when it never decided, which a browser task is refused for. */
@@ -1366,6 +1401,17 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         }
 
         /*
+         * A routine's run writes only with an effect it was given. The policy alone would not hold it to that: an
+         * autonomous node lets a write that stays on this machine through whoever asked. A timer over a local
+         * repository has its own, stricter check of the same thing.
+         */
+        if (routine && !intentCovers(intent, descriptor.effectCategory)) {
+          freeLease();
+          await refuse(job, { code: "effect-not-given", category: descriptor.effectCategory });
+          return;
+        }
+
+        /*
          * A re-dispatch of this same task after its approval was granted must not ask again — the person
          * already decided this exact operation, and asking a second time would be the node ignoring its own
          * record. Only consulted when the policy itself would otherwise ask: a grant authorizes skipping the
@@ -1406,6 +1452,12 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
             await refuse(job, { code: "guardrail-refused", reason: refusedByGuard });
             return;
           }
+        }
+
+        if (decision.kind === "ask" && builtInRoutine) {
+          freeLease();
+          await refuse(job, { code: "unattended-ask", category: descriptor.effectCategory });
+          return;
         }
 
         if (decision.kind === "ask") {
@@ -1538,7 +1590,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       return;
     }
     // Followed and checked again here, after every wait for a person: what is used next is what was just looked at.
-    const checked = planRoots(task);
+    const checked = planRoots(task, job.capabilityRef);
     if (!checked.ok) {
       freeLease();
       await refuse(job, checked.refusal);
@@ -1632,13 +1684,14 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     const isolation: { stoppedAt?: UnisolatedCommand } = {};
     const waitsForPermission = (): boolean => isolation.stoppedAt !== undefined && !stopping.has(job.taskId) && !wallClockExceeded;
     const improvement = task.origin?.kind === "interactive" ? task.origin.coreImprovement : undefined;
-    const commandDeps = scheduled || edit || browsing || hostDraft || website || write.length === 0 ? undefined : deps.commandDeps?.();
+    const commandDeps = scheduled || edit || browsing || hostDraft || website || write.length === 0 ||
+      offered([RUN_PROJECT_COMMAND.ref]).length === 0 ? undefined : deps.commandDeps?.();
     const broker =
       commandDeps === undefined
         ? undefined
         : createWorkerCommandBroker({
             command: commandDeps,
-            stopRequested: () => stopped.aborted || wallClockExceeded || isolation.stoppedAt !== undefined,
+            stopRequested: () => stopped.aborted || wallClockExceeded || isolation.stoppedAt !== undefined || foldersMoved(),
             lease: lockedResource,
             taskId: job.taskId,
             conversationId: task.conversationId,
@@ -1656,17 +1709,20 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
               runId,
               ...(deps.onTaskEffect === undefined ? {} : { onEffect: () => deps.onTaskEffect?.(job.taskId) }),
             },
-            unisolated: {
-              allowed: () => taskMayRunUnisolated(deps.conductor.db, job.taskId),
-              // The worker ends here: it could do nothing but wait, holding its capability and a slot for as long as the
-              // person is away. Commands already running are left to end, which the settling below waits for.
-              waitForPermission: (asked) => {
-                if (isolation.stoppedAt !== undefined) return;
-                isolation.stoppedAt = asked;
-                const live = liveChildren.get(runId);
-                if (live !== undefined) void stopTree(live.child);
+            // Without this hook a command this computer cannot confine is refused rather than asked about.
+            ...(builtInRoutine ? {} : {
+              unisolated: {
+                allowed: () => taskMayRunUnisolated(deps.conductor.db, job.taskId),
+                // The worker ends here: it could do nothing but wait, holding its capability and a slot for as long as the
+                // person is away. Commands already running are left to end, which the settling below waits for.
+                waitForPermission: (asked) => {
+                  if (isolation.stoppedAt !== undefined) return;
+                  isolation.stoppedAt = asked;
+                  const live = liveChildren.get(runId);
+                  if (live !== undefined) void stopTree(live.child);
+                },
               },
-            },
+            }),
           });
 
     /*
@@ -1681,6 +1737,24 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
      * every settle path below so a run that finishes first does not leave a dangling timer that later
      * kills a since-reused `runId`.
      */
+    // Followed again while the run goes on: a folder that now leads elsewhere ends it, and nothing it did is accepted.
+    const held: HeldFolder[] = plan.held === undefined
+      ? []
+      : [...plan.held, ...worktrees.map((tree) => ({ path: tree.path, real: resolvedFolder(tree.path) }))];
+    let moved: string | undefined;
+    const foldersMoved = (): boolean => {
+      if (moved !== undefined) return true;
+      moved = movedFolder(held);
+      if (moved === undefined) return false;
+      const live = liveChildren.get(runId);
+      if (live !== undefined) void stopTree(live.child);
+      stopEffectsOf(job.taskId);
+      return true;
+    };
+    const movedRefusal = (): DispatchRefusal => ({ code: "folder-moved", path: moved ?? "" });
+    const folderTimer = held.length === 0 ? undefined : setInterval(foldersMoved, FOLDER_RECHECK_MS);
+    folderTimer?.unref();
+
     // A task on a model that set no ceiling of its own gets the node's worker budget: a model nobody is watching is
     // never unbounded.
     const maxWallClockMs = task.budget?.maxWallClockMs ?? launch?.maxWallClockMs;
@@ -1809,6 +1883,10 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         await refuse(job, { code: "worker-failed", detail: routineBriefs?.detail ?? "this node cannot call capabilities from a routine" });
         return;
       }
+      if (foldersMoved()) {
+        await refuse(job, movedRefusal());
+        return;
+      }
       const startedAt = at();
       const result = await runWorker({
         nodeId: job.executionNodeId,
@@ -1823,8 +1901,8 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
           ...(plan.scoped ? { writableRoots: browsing ? [] : write } : {}),
           ...(edit ? { writableFile: edit.path } : {}),
           // Neither an explicit file edit nor a timer grants a command channel.
-          allowedCapabilityRefs: routineRefs ?? (scheduled || edit
-            ? [CONTROLLED_CODE_TASK.ref, READ_FILE_QUESTION.ref] : [...workerCapabilitiesFor(job.capabilityRef)]),
+          allowedCapabilityRefs: routineRefs ?? offered(scheduled || edit
+            ? [CONTROLLED_CODE_TASK.ref, READ_FILE_QUESTION.ref] : workerCapabilitiesFor(job.capabilityRef)),
           ...(routineBriefs?.ok === true ? { hostCapabilities: routineBriefs.capabilities } : {}),
           ...(launch === undefined ? {} : { model: launch.model, allowedDataClasses: [...allowedFor(launch)] }),
           ...(maxTokens === undefined ? {} : { maxTokens }),
@@ -1885,7 +1963,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
           if (launch !== undefined) recordModelRun(job, runId, launch);
           // A stop, or a wall-clock budget, that ran out while the run was being prepared ends the worker as soon as it
           // exists.
-          if (stopping.has(job.taskId) || wallClockExceeded) {
+          if (stopping.has(job.taskId) || wallClockExceeded || moved !== undefined) {
             void stopTree(child);
             stopEffectsOf(job.taskId);
           }
@@ -1906,6 +1984,8 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       await useCapability?.idle();
       // Once the worker and all its effects have ended, a slow host observation cannot exhaust its budget.
       if (wallClockTimer !== undefined) clearTimeout(wallClockTimer);
+      // Looked at once more now that nothing of the run is going, before anything it did is accepted.
+      foldersMoved();
       liveChildren.delete(runId);
       if (waitsForPermission()) {
         journal((j) => j.taskEnded(job.taskId, "stopped"));
@@ -1924,7 +2004,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       let verifiedCheckout = false;
       // Pin what the host actually saw, separately from the worker's claims and the single observation
       // the conductor settles on. A diff cannot turn a failing test or an absent report into success.
-      if (job.capabilityRef === CONTROLLED_CODE_TASK.ref && worktrees.length > 0 && !wallClockExceeded && !stopping.has(job.taskId)) {
+      if (job.capabilityRef === CONTROLLED_CODE_TASK.ref && worktrees.length > 0 && !wallClockExceeded && moved === undefined && !stopping.has(job.taskId)) {
         const output = result.outputs?.length === 1 ? result.outputs[0] : undefined;
         const expectedEdit = edit && output ? { relativePath: edit.path, output } : undefined;
         const matches = matchesRun && (!edit || expectedEdit !== undefined);
@@ -1953,6 +2033,12 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       if (wallClockExceeded) {
         journal((j) => j.taskEnded(job.taskId, "failed"));
         await refuse(job, wallClockRefusal(), true);
+        return;
+      }
+
+      if (moved !== undefined) {
+        journal((j) => j.taskEnded(job.taskId, "failed"));
+        await refuse(job, movedRefusal(), true);
         return;
       }
 
@@ -1997,7 +2083,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
 
       journal((j) => j.taskEnded(job.taskId, outcome.outcome === "succeeded" ? "done" : "failed"));
       const outputs = edit && !verifiedCheckout ? [] : grantedOutputs(result.outputs ?? [], write);
-      const checked = improvement === undefined ? undefined : await checkedPullRequest(job.taskId, improvement);
+      const checked = improvement === undefined ? undefined : await checkedPullRequest(managedBranchFor(job.taskId), improvement);
       settle(job, outcome.outcome, outcome.message, true, outputs, outcome.reason, undefined, checked);
     } catch (cause) {
       // A worker ended by a signal — a person's stop, the wall-clock budget, a crash — rejects rather than returning,
@@ -2012,10 +2098,12 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         return;
       }
       const stopped = stopping.has(job.taskId);
-      journal((j) => j.taskEnded(job.taskId, wallClockExceeded ? "failed" : stopped ? "stopped" : "failed"));
+      journal((j) => j.taskEnded(job.taskId, wallClockExceeded || moved !== undefined ? "failed" : stopped ? "stopped" : "failed"));
       const refusal: DispatchRefusal = wallClockExceeded
         ? wallClockRefusal()
-        : stopped
+        : moved !== undefined
+          ? movedRefusal()
+          : stopped
           ? { code: "stopped-during-run" }
           : { code: "worker-failed", detail: cause instanceof Error ? cause.message : String(cause) };
       try {
@@ -2024,6 +2112,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         settle(job, "failed", dispatchRefusalMessage(refusal), true, undefined, refusal);
       }
     } finally {
+      if (folderTimer !== undefined) clearInterval(folderTimer);
       if (wallClockTimer !== undefined) clearTimeout(wallClockTimer);
       // The run's browser goes with the run, profile and all; nothing is left open for a worker that no longer exists.
       await browser?.close();
@@ -2166,11 +2255,28 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
    * person asked for in the conversation and that named none gets the node's roots, as it always has. Anything else
    * that named none is refused before a worker exists: work nobody is watching does not get every folder the node knows.
    */
-  function planRoots(task: NonNullable<ReturnType<typeof getTask>>): RootPlan {
+  /**
+   * The capabilities a run is briefed with when it is nothing but calls to them: a routine's own, or the one package
+   * capability a task a person asked for was parked on. Undefined for a run a folder worker does.
+   */
+  function capabilityOnlyRefs(
+    task: NonNullable<ReturnType<typeof getTask>>,
+    capabilityRef: string,
+  ): string[] | undefined {
+    if (task.origin?.kind === "persistent") return task.origin.capabilityRefs;
+    if (task.origin !== undefined && task.origin.kind !== "interactive") return undefined;
+    if ((task.resources?.length ?? 0) > 0) return undefined;
+    const descriptor = getCapability(deps.conductor, capabilityRef as CapabilityRef, deps.conductor.nodeId);
+    return descriptor?.providedBy === undefined ? undefined : [capabilityRef];
+  }
+
+  function planRoots(task: NonNullable<ReturnType<typeof getTask>>, capabilityRef: string): RootPlan {
     const resources = task.resources ?? [];
     let plan: Extract<RootPlan, { ok: true }>;
-    const capabilityOnly = task.origin?.kind === "persistent" && task.origin.capabilityRefs !== undefined;
-    if (resources.length === 0 && capabilityOnly && task.origin?.kind === "persistent") {
+    if (resources.length === 0 && task.origin?.kind !== "persistent" && capabilityOnlyRefs(task, capabilityRef) !== undefined) {
+      // A task carried on with one package capability reaches that call and no folder.
+      plan = { ok: true, read: [], write: [], repositories: [], scoped: true };
+    } else if (resources.length === 0 && task.origin?.kind === "persistent" && task.origin.capabilityRefs !== undefined) {
       // No folder at all: the run reaches only its capabilities, and only those the request was given.
       const envelope = getPersistentIntent(deps.conductor.db, task.origin.intentId)?.envelope;
       const given = new Set<string>(envelope?.capabilities ?? []);
@@ -2220,13 +2326,23 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         delegated
           ? (dataDir !== undefined && touchesClarkData(real[index]!.path, dataDir)) ||
             (followedWithin(resource.path, real[index]!.path, recorded) && !stillAllowed(real[index]!, allowance))
-          : envelope !== undefined && envelopeWidening({ ...reach, resources: real.slice(index, index + 1) }, envelope).length > 0,
+          // Only the folder and effects are compared here: what else the envelope bounds (capabilities, the node, the
+          // budget) is held where the worker is briefed and started, and would read as widening against a bare folder.
+          : envelope !== undefined && envelopeWidening(
+              { version: reach.version, allowedEffects: reach.allowedEffects, resources: real.slice(index, index + 1) },
+              { version: envelope.version, allowedEffects: envelope.allowedEffects, resources: envelope.resources ?? [] },
+            ).length > 0,
       )?.path;
       const folders = real.filter((resource) => resource.kind === "folder");
       plan.read = folders.map((resource) => resource.path);
       plan.write = folders.filter((resource) => resource.access === "write").map((resource) => resource.path);
       plan.checkedRepositories = new Map(resources.flatMap((resource, index) =>
         resource.kind === "repository" ? [[resource.path, real[index]!.path] as const] : []));
+      // Both the name and the place it led to: either one pointing elsewhere later ends the run.
+      plan.held = resources.flatMap((resource, index) => {
+        const followed = real[index]!.path;
+        return [{ path: resource.path, real: followed }, { path: followed, real: followed }];
+      });
     }
     // An owned folder reached through a link owns where it leads too.
     const roots = deps.ownedRoots();
@@ -2299,7 +2415,8 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     const improvement = task.origin?.kind === "interactive" ? task.origin.coreImprovement : undefined;
     if (improvement === undefined) return undefined;
     return {
-      path, head, since: Date.parse(task.createdAt), branch: managedBranchFor(task.taskId), repository: improvement.repository,
+      path, head, since: Date.parse(task.createdAt), branch: managedBranchFor(improvement.followUpOf ?? task.taskId), repository: improvement.repository,
+      ...(improvement.followUpOf === undefined ? {} : { followUp: true }),
       hypothesisId: improvement.hypothesisId, env: githubEnvironment(), stopped: publicationStopped,
       ...(deps.runGit === undefined ? {} : { git: deps.runGit }),
     };
@@ -2319,10 +2436,18 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
   async function send(principalId: string, task: TaskRecord, path: string, head: string, commit: string, agent: string, said: string): Promise<MessageBlock[]> {
     const input = publicationOf(task, path, head);
     if (input === undefined) return [];
+    // Never bring back the branch of a pull request that was merged or closed meanwhile.
+    if (input.followUp) {
+      const check = await checkPullRequest({
+        repository: input.repository, branch: input.branch, hypothesisId: input.hypothesisId, env: input.env,
+        ...(deps.runGh === undefined ? {} : { run: deps.runGh }),
+      });
+      if (check.kind !== "found" || check.state !== "OPEN") return heldPublication(principalId, task.taskId, "pull-request-closed");
+    }
     const done = await sendImprovement({ ...input, evidence: evidenceOf(task.goal), agent, said, gh: deps.runGh ?? runGh }, commit);
     if (done.kind === "held") return heldPublication(principalId, task.taskId, done.reason);
-    recordPublication(principalId, task.taskId, `pushed ${input.branch} and opened a draft pull request`, "done");
-    return checkedPullRequest(task.taskId, { hypothesisId: input.hypothesisId, repository: input.repository });
+    recordPublication(principalId, task.taskId, input.followUp ? `pushed to ${input.branch}` : `pushed ${input.branch} and opened a draft pull request`, "done");
+    return checkedPullRequest(input.branch, { hypothesisId: input.hypothesisId, repository: input.repository });
   }
 
   /**
@@ -2340,22 +2465,27 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       if (decision.kind === "deny" || publicationStopped()) return heldPublication(principalId, task.taskId, "policy");
       const review = await reviewImprovement(input);
       if (review.kind === "held") return heldPublication(principalId, task.taskId, review.reason);
-      if (decision.kind === "execute") return await send(principalId, task, tree.path, head, review.commit, agent, said);
+      // Work steered by what others wrote on a pull request always waits for the owner to see the commit.
+      if (decision.kind === "execute" && !input.followUp) return await send(principalId, task, tree.path, head, review.commit, agent, said);
       const payload = publishPayload({
         taskId: task.taskId, head, commit: review.commit, path: tree.path, branch: input.branch, repository: input.repository, agent, said,
       });
       const vi = ownersLocale() === "vi";
       const description = fitHead(publicationDescription(ownersLocale(), {
-        commit: review.commit, branch: input.branch, repository: input.repository, files: review.files,
+        commit: review.commit, branch: input.branch, repository: input.repository, files: review.files, followUp: input.followUp === true,
       }), 2_000);
       const approval = requestApproval(coordination(), {
         operationDigest: publishDigest(payload), operationDescription: description, effectCategory: "external-write", ttlMs: PUBLISH_APPROVAL_TTL_MS,
       });
       recordPublication(principalId, task.taskId, "waits for the owner", "refused");
       return [
-        publishLine(vi
-          ? "Chưa đẩy gì: chế độ thực thi hiện tại cần bạn duyệt trước. Duyệt thẻ dưới đây để đẩy và mở pull request nháp."
-          : "Nothing was pushed yet: the current execution mode needs your approval first. Approve the card below to push and open the draft pull request."),
+        publishLine(input.followUp
+          ? vi
+            ? "Chưa đẩy gì: công việc này làm theo chữ người khác viết trên pull request, nên bạn duyệt commit trước. Duyệt thẻ dưới đây để đẩy."
+            : "Nothing was pushed yet: this work answered text others wrote on the pull request, so you approve the commit first. Approve the card below to push it."
+          : vi
+            ? "Chưa đẩy gì: chế độ thực thi hiện tại cần bạn duyệt trước. Duyệt thẻ dưới đây để đẩy và mở pull request nháp."
+            : "Nothing was pushed yet: the current execution mode needs your approval first. Approve the card below to push and open the draft pull request."),
         {
           type: "approval-card", owner: "host", approvalId: approval.approvalId, operationDescription: description,
           operationDigest: approval.operationDigest, payload, effectCategory: "external-write", expiresAt: approval.expiresAt,
@@ -2429,8 +2559,9 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       deps.conductor.db,
       `SELECT task_id, json_extract(origin, '$.coreImprovement.repository') AS repository,
               json_extract(origin, '$.coreImprovement.hypothesisId') AS hypothesis_id
-         FROM tasks WHERE repository IS NOT NULL AND state = 'succeeded' AND updated_at >= ?`,
-      since,
+         FROM tasks WHERE repository IS NOT NULL AND state = 'succeeded' AND json_extract(origin, '$.coreImprovement.followUpOf') IS NULL
+          AND (updated_at >= ? OR task_id IN (SELECT json_extract(origin, '$.coreImprovement.followUpOf') FROM tasks WHERE updated_at >= ?))`,
+      since, since,
     );
     for (const row of recent) {
       const check = await checkPullRequest({
@@ -2439,10 +2570,21 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       });
       const news = pullRequestNews(check, ownersLocale());
       if (news === undefined || closing || !deps.conductor.db.isOpen) continue;
+      const dedupKey = `core-pr:${row.task_id}:${news.signature}`;
+      // Once the checks have ended, what the description says was verified can be set against them. Asked once per news.
+      const claims = check.kind === "found" && check.checks.pending === 0 && check.state === "OPEN" &&
+          oneRow(deps.conductor.db, "SELECT 1 AS found FROM notifications WHERE dedup_key = ?", dedupKey) === undefined
+        ? await verified(check, row.repository, ownersLocale())
+        : "";
+      if (closing || !deps.conductor.db.isOpen) continue;
+      // What the owner can do about a failed check or a request for changes, which is theirs alone to ask for.
+      const next = news.failed
+        ? ownersLocale() === "vi" ? ` Để gửi lại cho một công cụ viết mã, gõ /improvements fix ${row.task_id}` : ` To send this back to a coding agent, type /improvements fix ${row.task_id}`
+        : "";
       recordNotification(deps.conductor.db, {
         notificationId: deps.conductor.newId("notice"), principalId, sourceKind: "system",
         category: news.failed ? "alert" : "result", severity: news.failed ? "warning" : "info",
-        title: news.title, body: news.body, dedupKey: `core-pr:${row.task_id}:${news.signature}`, at: at(),
+        title: news.title, body: `${news.body}${claims === "" ? "" : ` ${claims}`}${next}`, dedupKey, at: at(),
       });
     }
   }
@@ -2452,9 +2594,18 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
   const firstFollow = setTimeout(() => void followPullRequests().catch(() => undefined), 5_000);
   firstFollow.unref();
 
+  /** The host's line setting a description's verification claims against the checks and their steps. */
+  async function verified(check: Extract<PullRequestCheck, { kind: "found" }>, repository: string, locale: "vi" | "en"): Promise<string> {
+    if (check.claims.length === 0) return "";
+    const steps = await checkedSteps({
+      repository, env: githubEnvironment(), jobIds: check.ran.flatMap(({ jobId }) => (jobId === undefined ? [] : [jobId])),
+      ...(deps.runGh === undefined ? {} : { run: deps.runGh }),
+    });
+    return claimsText(check.claims, [...check.ran, ...steps], locale);
+  }
+
   /** What GitHub says about the pull request a core-improvement run was to open, as a line under its report. */
-  async function checkedPullRequest(taskId: string, improvement: { hypothesisId: string; repository: string }): Promise<MessageBlock[]> {
-    const branch = managedBranchFor(taskId);
+  async function checkedPullRequest(branch: string, improvement: { hypothesisId: string; repository: string }): Promise<MessageBlock[]> {
     const check = await checkPullRequest({
       repository: improvement.repository,
       branch,
@@ -2464,15 +2615,31 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     });
     const principalId = deps.ownerPrincipalId?.();
     const locale = principalId === undefined ? "vi" : preferredAppIntentLocale({ db: deps.conductor.db, now: at }, principalId) ?? "vi";
-    return [{ type: "text", format: "plain", content: pullRequestText(check, branch, locale), streaming: false }];
+    const claims = check.kind === "found" && check.checks.pending === 0 && check.checks.passed + check.checks.failed > 0
+      ? await verified(check, improvement.repository, locale)
+      : "";
+    const content = [pullRequestText(check, branch, locale), ...(claims === "" ? [] : [claims])].join(" ");
+    return [{ type: "text", format: "plain", content, streaming: false }];
   }
 
   return {
     publishApproved,
     refusePublication,
+    githubAccess: () => ({
+      env: githubEnvironment(),
+      ...(deps.runGh === undefined ? {} : { gh: deps.runGh }),
+      ...(deps.runGit === undefined ? {} : { git: deps.runGit }),
+    }),
     ...(deps.scheduledProjects ? {
       scheduledProjectWait: localWait,
     } : {}),
+    builtInWorkerReady(capabilityRef) {
+      if (!deps.conductor.db.isOpen || deps.workerModel?.available() !== true) return false;
+      if (capabilityRef !== READ_FILE_QUESTION.ref && capabilityRef !== CONTROLLED_CODE_TASK.ref) return false;
+      const runner = getCapability(deps.conductor, capabilityRef as CapabilityRef, deps.conductor.nodeId);
+      return runner?.providedBy === undefined && runner?.readiness.installed === true && runner.readiness.loaded &&
+        Boolean(runner.readiness.lastProbeAt);
+    },
     dispatch(input) {
       // A delayed peer callback can arrive after shutdown closed storage. Boot recovery owns the persisted task.
       if (!deps.conductor.db.isOpen) return false;

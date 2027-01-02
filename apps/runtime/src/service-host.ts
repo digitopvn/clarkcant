@@ -204,6 +204,8 @@ export const containerLauncher: ServiceLauncher = (spec) => ({ command: spec.eng
 
 export interface ServiceHostOptions {
   registry: RegistryDeps;
+  /** Called each time a service has started and its capabilities are registered, so what waited on it can go on. */
+  onStarted?: () => void;
   dataDir: string;
   /** Asked on first use, so a node never waits on the engine before it can listen, and again while it finds none. */
   engine: () => Promise<ServiceEngine>;
@@ -1275,6 +1277,11 @@ export function createServiceHost(options: ServiceHostOptions): ServiceHost {
       });
     }, pingIntervalMs);
     entry.pingTimer.unref?.();
+    try {
+      options.onStarted?.();
+    } catch (cause) {
+      log(`services: ${entry.key} started, but what waited on it was not resumed: ${cause instanceof Error ? cause.message : String(cause)}`);
+    }
   }
 
   function grantedProfile(entry: ServiceEntry): ResourceProfile {

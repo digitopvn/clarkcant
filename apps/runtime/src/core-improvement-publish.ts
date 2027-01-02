@@ -44,17 +44,27 @@ export function withSshAgent(git: RunGit, source: NodeJS.ProcessEnv = process.en
 
 /** What the card says. File names are the agent's, so none may add a line or turn the text around. */
 export function publicationDescription(
-  locale: "vi" | "en", input: { commit: string; branch: string; repository: string; files: readonly string[] },
+  locale: "vi" | "en", input: { commit: string; branch: string; repository: string; files: readonly string[]; followUp?: boolean },
 ): string {
-  const { commit, branch, repository, files } = input;
+  const { commit, branch, repository, files, followUp } = input;
   const listed = files.slice(0, 12).map((name) => name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ")).join(", ") + (files.length > 12 ? ", …" : "");
+  const then = followUp
+    ? { vi: "thêm vào pull request đang mở của nhánh này", en: "adding to that branch's open pull request" }
+    : { vi: "và mở pull request nháp", en: "and open a draft pull request" };
   return locale === "vi"
-    ? `Đẩy commit ${commit.slice(0, 12)} lên nhánh ${branch} của ${repository} và mở pull request nháp. Tệp thay đổi (${String(files.length)}): ${listed}`
-    : `Push commit ${commit.slice(0, 12)} to the branch ${branch} of ${repository} and open a draft pull request. Changed files (${String(files.length)}): ${listed}`;
+    ? `Đẩy commit ${commit.slice(0, 12)} lên nhánh ${branch} của ${repository} ${then.vi}. Tệp thay đổi (${String(files.length)}): ${listed}`
+    : `Push commit ${commit.slice(0, 12)} to the branch ${branch} of ${repository} ${then.en}. Changed files (${String(files.length)}): ${listed}`;
 }
 
 /** Where the default branch fetched from `origin` is kept. It is fetched again before every use, never trusted as found. */
 const BASE_REF = "refs/clarkcant/base";
+/** The open pull request's branch as `origin` has it now, for work added to it. */
+const ONTO_REF = "refs/clarkcant/onto";
+
+export async function fetchBranch(git: (...args: string[]) => Promise<string>, branch: string): Promise<string> {
+  await git("fetch", "--no-tags", "origin", `+refs/heads/${branch}:${ONTO_REF}`);
+  return (await git("rev-parse", "--verify", `${ONTO_REF}^{commit}`)).trim();
+}
 
 /** The default branch of `origin` as it is now: what work is based on, and what is already public. */
 export async function fetchPublicBase(git: (...args: string[]) => Promise<string>): Promise<string> {
@@ -64,7 +74,7 @@ export async function fetchPublicBase(git: (...args: string[]) => Promise<string
 
 export type HeldReason =
   | "nothing-changed" | "workflows-changed" | "secret-in-changes" | "wrong-remote" | "unpushed-base" | "local-commits"
-  | "changed-since-asked" | "stopped" | "push-failed" | "pull-request-failed";
+  | "changed-since-asked" | "stopped" | "push-failed" | "pull-request-failed" | "pull-request-closed";
 
 export type Publication =
   | { kind: "published" }
@@ -81,6 +91,8 @@ export interface PublishInput {
   /** When the task was made, in milliseconds: nothing committed before it is the agent's work. */
   since: number;
   branch: string;
+  /** The work adds to `branch`, which is already on `origin` with an open pull request, and starts from its commit. */
+  followUp?: boolean;
   repository: string;
   hypothesisId: string;
   /** The evidence lines the host gave the agent, copied into the description. */
@@ -133,14 +145,21 @@ export async function reviewImprovement(input: Omit<PublishInput, "gh" | "eviden
     if (remotes.length === 0 || !remotes.every((url) => remoteMatchesRepository(url, input.repository, "github.com"))) return held("wrong-remote");
     await fetchPublicBase(git);
     // A push carries every ancestor, so the work may only stand on what is already public.
-    if (!(await git("merge-base", "--is-ancestor", input.head, BASE_REF).then(() => true, () => false))) return held("unpushed-base");
+    if (input.followUp) await fetchBranch(git, input.branch);
+    const publicRef = input.followUp ? ONTO_REF : BASE_REF;
+    if (!(await git("merge-base", "--is-ancestor", input.head, publicRef).then(() => true, () => false))) return held("unpushed-base");
     const range = `${BASE_REF}..HEAD`;
+    if (input.followUp && (await git("rev-parse", "--verify", "HEAD^{commit}")).trim() === input.head) return held("nothing-changed");
     // Commits older than the task are the person's own, brought in by a merge, not what the agent did.
-    const made = lines(await git("log", "--format=%ct", range));
+    const made = lines(await git("log", "--format=%ct", input.followUp ? `${input.head}..HEAD` : range));
     if (made.some((seconds) => Number(seconds) < Math.floor(input.since / 1000))) return held("local-commits");
     // NUL-separated so that no name is quoted, and without rename detection so that both ends of a move are listed.
     const files = (await git("diff", "--name-only", "-z", "--no-renames", `${BASE_REF}...HEAD`)).split("\0").filter((name) => name !== "");
-    if (files.length === 0) return held("nothing-changed");
+    // A fix is added to a pull request already read, so the card names what this fix changes, not the whole of it.
+    const changed = input.followUp
+      ? (await git("diff", "--name-only", "-z", "--no-renames", input.head, "HEAD")).split("\0").filter((name) => name !== "")
+      : files;
+    if (files.length === 0 || changed.length === 0) return held("nothing-changed");
     // A pushed workflow runs with the repository's credentials before anyone has read it.
     if (files.some((name) => name.toLowerCase().startsWith(".github/"))) return held("workflows-changed");
     // Every commit is pushed, so every commit is read, a merge's own resolution included.
@@ -148,7 +167,7 @@ export async function reviewImprovement(input: Omit<PublishInput, "gh" | "eviden
     const added = patches.split("\n").filter((line) => line.startsWith("+") && !line.startsWith("+++ ")).join("\n");
     const messages = await git("log", "--format=%B", range);
     if ([added, messages, files.join("\n")].some((text) => redactSecrets(text) !== text)) return held("secret-in-changes");
-    return { kind: "ready", commit: (await git("rev-parse", "--verify", "HEAD^{commit}")).trim(), files };
+    return { kind: "ready", commit: (await git("rev-parse", "--verify", "HEAD^{commit}")).trim(), files: changed };
   } catch {
     return held("push-failed");
   }
@@ -163,6 +182,8 @@ export async function sendImprovement(input: PublishInput, commit: string): Prom
   } catch {
     return held("push-failed");
   }
+  // The pull request is already there; the push was the whole of it.
+  if (input.followUp) return { kind: "published" };
   if (input.stopped?.()) return held("stopped");
   let folder: string | undefined;
   try {
@@ -239,6 +260,7 @@ const HELD: Record<HeldReason | "policy" | "refused" | "interrupted", { vi: stri
   interrupted: { vi: "node dừng trước khi đẩy", en: "the node stopped before publishing" },
   "push-failed": { vi: "git không commit, tải hoặc đẩy được", en: "git could not commit, fetch or push" },
   "pull-request-failed": { vi: "nhánh đã được đẩy nhưng gh không mở được pull request", en: "the branch was pushed but gh could not open a pull request" },
+  "pull-request-closed": { vi: "pull request không còn mở, hoặc không hỏi được GitHub", en: "the pull request is no longer open, or GitHub could not be asked" },
   policy: { vi: "chính sách thực thi hiện tại hoặc dừng khẩn cấp không cho phép đẩy", en: "the current execution policy or an emergency stop does not allow pushing" },
 };
 

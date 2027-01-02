@@ -198,6 +198,9 @@ export function startAutomationService(
   };
 
   const start = (run: IntentRun): void => {
+    // The list a tick works from can be older than this: a run closed with its routine's backlog is not looked at again.
+    const recorded = getIntentRunByTask(deps.db, run.taskId);
+    if (recorded !== undefined && recorded.state !== "pending") return;
     const signal = getSignalDelivery(deps.db, run.signalId)?.signal;
     // Read per run: the owner may have changed their interface language since the service started.
     const words = ownerHostText(services.runtime).automation;
@@ -210,6 +213,8 @@ export function startAutomationService(
     const grant = action?.executor === undefined ? undefined : grantCovering(delegation, action.executor, action, now());
     // A reminder still speaks; a run that would start work is dropped while a stop holds, and said once per stop.
     const held = stopHolding(deps.db, deps.nodeId);
+    // Under a stop, work that already exists and is parked stays parked; it is looked at again once the stop is lifted.
+    if (held !== undefined && getTask(deps.db, run.taskId) !== undefined) return;
     if (held !== undefined && intent?.state === "active" && action !== undefined && getTask(deps.db, run.taskId) === undefined) {
       const text = words.heldByStop(intent.summary, because);
       settleIntentRun(deps, run.runId, "failed", text);
@@ -267,6 +272,21 @@ export function startAutomationService(
       const trigger = triggerBrief(signal);
       prepared = prepareIntentRun(deps, run, {
         sourceRef: because,
+        builtInWorkerAttempt: (ref) =>
+          services.conductor.runTask !== undefined && services.taskDispatch?.builtInWorkerReady?.(ref) === true,
+        onBacklogClosed: (closedFor, count) => {
+          tryRecordNodeNotice(services, {
+            sourceKind: "automation",
+            category: "message",
+            severity: "info",
+            title: words.skippedTitle,
+            body: words.skipped(closedFor.summary, count),
+            conversationId: closedFor.conversationId,
+            subject: automationSubject(closedFor),
+            dedupKey: `automation:${run.runId}:skipped`,
+            at: now(),
+          });
+        },
         ...(localWait && signal?.source.kind === "timer" && !action?.executor &&
             action?.resources.some((resource) => resource.kind === "repository") ? {
           localTimerAttempt: (task) => {
@@ -315,6 +335,8 @@ export function startAutomationService(
     }
 
     switch (prepared.kind) {
+      case "closed":
+        return;
       case "skipped":
         // The person paused or removed it after it matched; they asked for it to stop, so nothing is said.
         settleIntentRun(deps, run.runId, "failed", prepared.reason);

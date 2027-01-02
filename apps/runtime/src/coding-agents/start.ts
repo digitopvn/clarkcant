@@ -421,7 +421,7 @@ export type LaunchInput = {
   /** Asked once more right before the task is made: a start that takes a moment can be taken back meanwhile. */
   wanted?: () => boolean;
   /** Work on ClarkCant the person handed over from an improvement finding. The host publishes it after the run. */
-  improvement?: { hypothesisId: string; repository: string };
+  improvement?: { hypothesisId: string; repository: string; followUpOf?: TaskId };
 } & Pick<CodingAgentWork, "head" | "pinnedBranch" | "continues" | "review" | "inputs">;
 
 /** Make the task and hand it to the dispatcher. One message asks for one piece of work once, however often a call for it is repeated. */

@@ -101,7 +101,14 @@ export interface UseInboxNotificationsInput {
    */
   onWaiting?: (waiting: readonly WaitingItem[]) => void;
   /** The person's other screens: which of the notices that arrived are this one's to show, and whether it could. */
-  screens?: { tells: (notices: readonly string[]) => Promise<readonly string[]>; canNotify: RefObject<boolean> };
+  screens?: {
+    tells: (notices: readonly string[]) => Promise<readonly string[]>;
+    canNotify: RefObject<boolean>;
+    /** The person is at this screen: it speaks for itself, and the others are told nothing. */
+    attended?: () => boolean;
+  };
+  /** The spoken delivery cue of this page (`spoken-cue.ts`). */
+  spoken?: { cue: () => void; available: () => boolean };
 }
 
 /**
@@ -120,6 +127,7 @@ export function useInboxNotifications({
   onNoticesArrived,
   onWaiting,
   screens,
+  spoken,
 }: UseInboxNotificationsInput): void {
   const stateRef = useRef<NotifyState>({ initialized: false, knownIds: new Set(), remindedNearExpiryIds: new Set() });
   const onOpenInboxRef = useRef(onOpenInbox);
@@ -130,6 +138,8 @@ export function useInboxNotifications({
   onWaitingRef.current = onWaiting;
   const screensRef = useRef(screens);
   screensRef.current = screens;
+  const spokenRef = useRef(spoken);
+  spokenRef.current = spoken;
   const windowModeRef = useRef(windowMode);
   windowModeRef.current = windowMode;
   const tRef = useRef(t);
@@ -202,7 +212,8 @@ export function useInboxNotifications({
         if (!live() || result === undefined) return;
         const { preference, inboxAnswer } = result;
         const among = screensRef.current;
-        const open = channelOpen(preference);
+        // A screen that can say it is a screen that can tell, also with both notification channels off.
+        const open = channelOpen(preference) || (preference.spoken && spokenRef.current?.available() === true);
         if (among !== undefined) among.canNotify.current = open;
         if (canTell.current !== open) {
           canTell.current = open;
@@ -244,15 +255,22 @@ export function useInboxNotifications({
         });
         state.knownIds = decided.seenIds;
         state.remindedNearExpiryIds = decided.remindedNearExpiryIds;
-        if (decided.candidates.length > 0) {
+        const here = among?.attended?.() === true;
+        if (here && decided.cues.length > 0) spokenRef.current?.cue();
+        const cues = here ? [] : decided.cues;
+        if (decided.candidates.length > 0 || cues.length > 0) {
           // Every open screen found the same thing just now; the node says which one of them tells the person.
-          const arrived = decided.candidates.map(notificationName);
+          const arrived = [...new Set([...decided.candidates, ...cues].map(notificationName))];
           void (among?.tells(arrived) ?? Promise.resolve(arrived)).then(async (named) => {
-            const mine = decided.candidates.filter((candidate) => named.includes(notificationName(candidate)));
-            if (mine.length === 0 || !live()) return;
+            const isMine = (candidate: Pick<InboxNotifyCandidate, "id" | "reason">): boolean => named.includes(notificationName(candidate));
+            const mine = decided.candidates.filter(isMine);
+            const aloud = cues.filter(isMine);
+            if ((mine.length === 0 && aloud.length === 0) || !live()) return;
             // Waiting for another screen can take over a minute, and the person may have dealt with it there.
             const inbox = among === undefined ? inboxAnswer : await client.inbox().catch(() => inboxAnswer);
-            if (live()) for (const candidate of stillToTell(mine, inbox)) deliver(candidate, preference);
+            if (!live()) return;
+            for (const candidate of stillToTell(mine, inbox)) deliver(candidate, preference);
+            if (stillToTell(aloud, inbox).length > 0) spokenRef.current?.cue();
           });
         }
         if (arrivedIn.size > 0) onNoticesArrivedRef.current?.([...arrivedIn]);

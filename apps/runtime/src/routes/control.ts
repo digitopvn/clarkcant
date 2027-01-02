@@ -7,6 +7,7 @@ import { listPermissionGrants, revokePermissionGrant } from "@clarkcant/core";
 import { appendAuditEvent, getWorkRun } from "@clarkcant/storage";
 
 import { emergencyStopNode, resumeAfterEmergencyStop, stopHolding } from "../application/emergency-stop.ts";
+import { resumeTasksWaitingOnCapability } from "../capability-waiters.ts";
 import { checkGitObservation, previewSelectedPatch } from "../git-observation.ts";
 import { previewReadmeDraft, reviewReadmeDraft, undoReadmeDraft } from "../readme-review.ts";
 import { agentNameOf, bringAgentChanges, canBringIn, readAgentChanges, takeOutAgentChanges } from "../coding-agents/bring.ts";
@@ -42,7 +43,7 @@ import { type GatewayRequest, type GatewayResponse, SURFACE_HEADER, fail, json, 
 export interface ControlRouteDeps {
   services: Pick<
     NodeServices,
-    "runtime" | "conductor" | "projects" | "controlSessions" | "search" | "turnControl" | "taskDispatch" | "reviewSelectedPatch" | "terminals" | "serviceHost" | "peerDelivery" | "packageJobs" | "browser" | "machineRoots" | "memoryLearning"
+    "runtime" | "conductor" | "projects" | "controlSessions" | "search" | "turnControl" | "taskDispatch" | "reviewSelectedPatch" | "terminals" | "serviceHost" | "peerDelivery" | "packageJobs" | "browser" | "machineRoots" | "memoryLearning" | "automation"
   >;
   request: GatewayRequest;
   segments: string[];
@@ -82,6 +83,11 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
       nodeId: runtime.identity.nodeId,
       newId: services.conductor.newId,
     });
+    // What parked while the stop held was not ended by it, so it is looked at again now.
+    if (resumed) {
+      resumeTasksWaitingOnCapability(services);
+      services.automation?.kick();
+    }
     return json(200, { stopped: false, resumed });
   }
 

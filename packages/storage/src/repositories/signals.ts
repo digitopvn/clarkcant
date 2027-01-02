@@ -374,7 +374,7 @@ export function getIntentRunByTask(db: Database, taskId: string): IntentRun | un
 
 /** Runs recorded but never started, as a crash leaves them. */
 export function pendingIntentRuns(db: Database): IntentRun[] {
-  return allRows<RunRow>(db, "SELECT * FROM intent_runs WHERE state = 'pending' ORDER BY created_at ASC").map(runFromRow);
+  return allRows<RunRow>(db, "SELECT * FROM intent_runs WHERE state = 'pending' ORDER BY created_at ASC, rowid ASC").map(runFromRow);
 }
 
 /** The last few runs of an intent, newest first, for "what has it done". */

@@ -72,6 +72,7 @@ export function createWorkJournal(deps: {
           conversationId: entry.conversationId,
           title: entry.title,
           ...(entry.requestText === undefined ? {} : { requestText: entry.requestText }),
+          ...(entry.maxTokens === undefined ? {} : { maxTokens: entry.maxTokens }),
           nodeBootId,
           state: entry.state,
           effectful: entry.effectful,

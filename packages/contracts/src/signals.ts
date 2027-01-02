@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { jsonObject } from "./any-json.ts";
 
-import { calendarScheduleSchema } from "./calendar-rule.ts";
+import { calendarScheduleSchema, scheduleJitterSchema } from "./calendar-rule.ts";
 import { executionEnvelopeSchema } from "./execution-envelope.ts";
 import { capabilityRefSchema } from "./grants.ts";
 import { effectCategorySchema, instantSchema } from "./primitives.ts";
@@ -91,7 +91,12 @@ export type MatchCondition = z.infer<typeof matchConditionSchema>;
 
 /** When a timer intent fires: every so many minutes from when it was set up, once at a time, or on a calendar. */
 export const automationScheduleSchema = z.union([
-  z.object({ everyMinutes: z.number().int().min(1).max(60 * 24 * 31) }).strict(),
+  z
+    .object({ everyMinutes: z.number().int().min(1).max(60 * 24 * 31), jitterMinutes: scheduleJitterSchema.optional() })
+    .strict()
+    .refine((value) => value.jitterMinutes === undefined || value.jitterMinutes < value.everyMinutes, {
+      message: "jitterMinutes must be less than everyMinutes",
+    }),
   z.object({ at: instantSchema }).strict(),
   z.object({ calendar: calendarScheduleSchema }).strict(),
 ]);
@@ -187,7 +192,7 @@ export const persistentIntentSchema = z
   .strict();
 export type PersistentIntent = z.infer<typeof persistentIntentSchema>;
 
-export const intentRunStateSchema = z.enum(["pending", "started", "reminded", "failed"]);
+export const intentRunStateSchema = z.enum(["pending", "started", "reminded", "failed", "skipped"]);
 export type IntentRunState = z.infer<typeof intentRunStateSchema>;
 
 /** One intent answering one signal. There is never a second: (intent, signal) is unique. */

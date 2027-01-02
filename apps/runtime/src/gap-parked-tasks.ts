@@ -1,4 +1,4 @@
-import { chooseCapability } from "@clarkcant/core";
+import { waiterRunner } from "@clarkcant/core";
 import { redactSecrets, type CapabilityRef } from "@clarkcant/contracts";
 import { listTasksWaitingOnCapability } from "@clarkcant/storage";
 
@@ -38,10 +38,14 @@ export async function raiseGapsForParkedTasks(services: ParkedTaskServices, now:
     for (const task of listTasksWaitingOnCapability(db, identity.nodeId)) {
       const capabilityRef = task.waitingCapabilityRef;
       if (capabilityRef === undefined || task.origin?.kind === "delegated") continue;
-      if ((failing.get(task.taskId)?.nextAt ?? 0) > now()) continue;
       // One task's trouble does not keep the others from their question.
       try {
-        if (chooseCapability(services.conductor, capabilityRef as CapabilityRef) !== undefined) continue;
+        // Usable since it parked, most often a package service that finished starting: nothing to ask, so it runs.
+        if (waiterRunner(services.conductor, task, capabilityRef as CapabilityRef) !== undefined) {
+          resumeTasksWaitingOnCapability(services);
+          continue;
+        }
+        if ((failing.get(task.taskId)?.nextAt ?? 0) > now()) continue;
         const outcome = await askAboutGap(packageInstallDepsOf(services), {
           conversationId: task.conversationId,
           goal: oneLine(redactSecrets(task.goal), 300).trim(),

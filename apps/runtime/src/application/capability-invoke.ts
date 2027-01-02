@@ -20,6 +20,7 @@ import {
   type ExecutionQuestion,
   decideWithGrants,
   grantOfferFor,
+  intentCovers,
   saveGrantOffer,
   getCapability,
   readExecutionPolicy,
@@ -494,6 +495,11 @@ export async function invokeCapability(
         } as const);
 
   if (decided.kind === "deny") return refused(403, "POLICY_REFUSED", decided.reason);
+  // A routine is held to the effects it was given: a rule that lets a category run unasked does not give it to one.
+  if (decided.kind === "execute" && request.unattended === true && request.intent?.kind === "persistent" &&
+      descriptor.effectCategory !== "read" && !intentCovers(request.intent, descriptor.effectCategory)) {
+    return refused(403, "POLICY_REFUSED", `this routine was not given ${descriptor.effectCategory} effects; nothing was run`);
+  }
   if (request.frame !== undefined && request.frame.refusedRecently(operationDigest, decided.kind !== "execute")) {
     return refused(403, "APPROVAL_DENIED", "you refused what this widget asked a few minutes ago, so this was not asked; nothing was run");
   }

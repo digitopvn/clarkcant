@@ -145,6 +145,9 @@ export interface HostText {
     worktreeKeptNoticeBody: (work: string) => string;
     /** `work` is the task's own words, quoted. */
     capabilityReady: (work: string) => string;
+    /** Requests that had waited more than a day when something could run them; `work` quotes the first. */
+    skippedWaiting: (count: number, work: string) => string;
+    skippedWaitingTitle: string;
     effectRecorded: (work: string, quoted: string, landed: boolean, remaining: number, runGoing: boolean) => string;
     commandInterrupted: (title: string, reaped: boolean) => string;
     taskInterrupted: (goal: string) => string;
@@ -161,6 +164,9 @@ export interface HostText {
     /** A run that came due while an emergency stop was holding new work back. */
     heldByStop: (summary: string, because: string) => string;
     heldByStopTitle: string;
+    /** Parked runs of one routine closed without being run, once something could run them. */
+    skipped: (summary: string, count: number) => string;
+    skippedTitle: string;
     /** The error itself goes to the node's log and the run's record, never into this sentence. */
     notStarted: (summary: string | undefined, because: string) => string;
     remind: (summary: string, message: string) => string;
@@ -791,6 +797,9 @@ const VI: HostText = {
     worktreeKeptNoticeBody: (work) =>
       `Việc ${work} đã kết thúc nhưng để lại thay đổi chưa commit. Clark giữ nguyên, không xoá gì; vị trí có trong cuộc trò chuyện.`,
     capabilityReady: (work) => `Thứ mà việc ${work} đang chờ đã sẵn sàng, nên việc giờ chạy tiếp.`,
+    skippedWaiting: (count, work) =>
+      `Đã đóng ${count} việc mà không chạy vì đã chờ hơn một ngày, trong đó có ${work}. Nếu vẫn cần, hãy nhờ lại.`,
+    skippedWaitingTitle: "Việc chờ quá lâu đã được đóng",
     effectRecorded: (work, quoted, landed, remaining, runGoing) => {
       const next =
         remaining > 0
@@ -824,6 +833,9 @@ const VI: HostText = {
     heldByStop: (summary, because) =>
       `Việc tự động "${summary}" không chạy cho ${because} vì bạn đã dừng mọi việc và chưa cho chạy lại. Lần này sẽ không chạy bù; việc tự động vẫn được giữ nguyên.`,
     heldByStopTitle: "Việc tự động bị giữ vì đang dừng",
+    skipped: (summary, count) =>
+      `Đã đóng ${count} lần chạy đang chờ của "${summary}" mà không chạy: chỉ lần mới nhất được chạy, và chỉ khi mới chờ chưa quá một ngày. Việc tự động vẫn được giữ nguyên.`,
+    skippedTitle: "Bỏ qua các lần chạy đã chờ lâu",
     notStarted: (summary, because) =>
       summary === undefined
         ? `Lần chạy cho ${because} không bắt đầu được vì có lỗi. Lần này sẽ không chạy lại.`
@@ -1411,6 +1423,9 @@ const EN: HostText = {
     worktreeKeptNoticeBody: (work) =>
       `${work} ended but left uncommitted changes. Clark kept them and deleted nothing; where they are is in the conversation.`,
     capabilityReady: (work) => `What ${work} was waiting for is ready, so it goes on now.`,
+    skippedWaiting: (count, work) =>
+      `${count} request(s) were closed without running because they had waited more than a day, ${work} among them. Ask again if still wanted.`,
+    skippedWaitingTitle: "Old waiting work was closed",
     effectRecorded: (work, quoted, landed, remaining, runGoing) => {
       const next =
         remaining > 0
@@ -1444,6 +1459,9 @@ const EN: HostText = {
     heldByStop: (summary, because) =>
       `The automation "${summary}" did not run for ${because}: you stopped everything and have not resumed yet. This run will not be made up later; the automation itself is kept.`,
     heldByStopTitle: "An automation was held by a stop",
+    skipped: (summary, count) =>
+      `${count} waiting run(s) of "${summary}" were closed without running: only the newest one runs, and only if it has waited a day or less. The automation itself is kept.`,
+    skippedTitle: "Waiting runs were skipped",
     notStarted: (summary, because) =>
       summary === undefined
         ? `The run for ${because} could not start because something went wrong. It will not be retried.`

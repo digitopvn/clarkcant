@@ -21,6 +21,8 @@ export interface WorkRunRecord {
   title: string;
   /** What a re-run would ask again. Background work only; a command is never re-run from here. */
   requestText?: string;
+  /** The token limit the request was given. Written when the run is opened and kept for a run of it again. */
+  maxTokens?: number;
   pid?: number;
   pgid?: number;
   /** The kernel's start time for `pid`, which is what makes the pid safe to act on later. */
@@ -51,6 +53,7 @@ interface WorkRunRow {
   conversation_id: string | null;
   title: string;
   request_text: string | null;
+  max_tokens: number | null;
   pid: number | null;
   pgid: number | null;
   proc_start_time: string | null;
@@ -74,6 +77,7 @@ function fromRow(row: WorkRunRow): WorkRunRecord {
     ...(row.conversation_id === null ? {} : { conversationId: row.conversation_id }),
     title: row.title,
     ...(row.request_text === null ? {} : { requestText: row.request_text }),
+    ...(row.max_tokens === null ? {} : { maxTokens: Number(row.max_tokens) }),
     ...(row.pid === null ? {} : { pid: Number(row.pid) }),
     ...(row.pgid === null ? {} : { pgid: Number(row.pgid) }),
     ...(row.proc_start_time === null ? {} : { procStartTime: row.proc_start_time }),
@@ -94,14 +98,14 @@ function fromRow(row: WorkRunRow): WorkRunRecord {
 export function recordWorkRun(db: Database, run: WorkRunRecord): void {
   db.prepare(
     `INSERT INTO work_runs (work_id, node_id, kind, conversation_id, title, request_text, pid, pgid, proc_start_time,
-       machine_boot_id, node_boot_id, state, effectful, attempt, started_at, ended_at, backend)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       machine_boot_id, node_boot_id, state, effectful, attempt, started_at, ended_at, backend, max_tokens)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(work_id) DO UPDATE SET
        conversation_id = excluded.conversation_id, title = excluded.title, request_text = excluded.request_text,
        pid = excluded.pid, pgid = excluded.pgid, proc_start_time = excluded.proc_start_time,
        machine_boot_id = excluded.machine_boot_id, node_boot_id = excluded.node_boot_id, state = excluded.state,
        effectful = excluded.effectful, attempt = excluded.attempt, started_at = excluded.started_at,
-       ended_at = excluded.ended_at`,
+       ended_at = excluded.ended_at, max_tokens = excluded.max_tokens`,
   ).run(
     run.workId,
     run.nodeId,
@@ -120,6 +124,7 @@ export function recordWorkRun(db: Database, run: WorkRunRecord): void {
     run.startedAt,
     run.endedAt ?? null,
     run.backend ?? null,
+    run.maxTokens ?? null,
   );
 }
 

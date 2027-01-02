@@ -486,3 +486,42 @@ test("clicking a desktop notification opens the inbox on the item it was about, 
   await expect(dialog.locator('[data-inbox-status="failed"]')).toHaveCount(0);
   await closeSettings(page);
 });
+
+test("with the spoken cue on, a finished job is said in one sentence that carries none of it", async ({ page }) => {
+  await stubNotificationsAndUnfocus(page);
+  // A fixture voice that lives on this computer, as a desktop has and a headless browser does not: nothing is heard.
+  await page.addInitScript(() => {
+    const spoken: string[] = [];
+    Object.assign(window, { __ccSpoken: spoken });
+    const voice = { name: "Local", lang: "vi-VN", localService: true, default: true, voiceURI: "local" };
+    Object.defineProperty(window, "speechSynthesis", {
+      value: Object.assign(new EventTarget(), { getVoices: () => [voice], cancel: () => undefined, speak: (said: { text: string }) => spoken.push(said.text) }),
+    });
+    Object.assign(window, { SpeechSynthesisUtterance: class { text: string; constructor(text: string) { this.text = text; } } });
+  });
+  await openApp(page);
+  const toggleSpoken = async (on: boolean): Promise<void> => {
+    await page.locator('[data-settings="true"]').click();
+    await page.locator("#cc-tab-control").click();
+    const row = page.locator('#cc-tabpanel-control [data-toggle="inbox-notify-spoken"]');
+    const box = row.locator('input[type="checkbox"]');
+    await expect(box).toBeVisible();
+    if ((await box.isChecked()) !== on) await row.click();
+    await expect(box).toBeChecked({ checked: on, timeout: 10_000 });
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  };
+  await toggleSpoken(true);
+  try {
+    const headers = { authorization: `Bearer ${token()}` };
+    const created = await page.request.post(`${GATEWAY}/conversations`, { headers, data: { title: "Việc nền có báo bằng giọng" } });
+    const { conversationId } = (await created.json()) as { conversationId: string };
+    const started = await page.request.post(`${GATEWAY}/background-sessions`, { headers, data: { conversationId, text: "sắp ảnh để nghe báo" } });
+    expect(started.ok()).toBe(true);
+    const spoken = () => page.evaluate(() => (window as unknown as { __ccSpoken: string[] }).__ccSpoken);
+    await expect.poll(spoken, { timeout: 30_000 }).toContain("Tui có tin mới về việc đã làm, ở trong hộp thư.");
+    expect((await spoken()).join(" ")).not.toContain("sắp ảnh");
+  } finally {
+    await toggleSpoken(false);
+  }
+});

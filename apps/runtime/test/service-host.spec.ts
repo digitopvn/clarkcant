@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   type CapabilityRef,
@@ -17,6 +17,7 @@ import {
   type Instant,
   RESOURCE_PROFILES,
   type ResourceProfileName,
+  isUsable,
 } from "@clarkcant/contracts";
 import {
   EXECUTION_POLICY_PREFERENCE_KEY,
@@ -108,6 +109,7 @@ function start(
     packageRoot?: (packageId: string) => string | undefined;
     capacity?: EngineCapacity | (() => Promise<EngineCapacity>);
     profilePolicy?: (input: { packageId: string; profile: ResourceProfileName }) => string | undefined;
+    onStarted?: () => void;
   } = {},
 ): ServiceHost {
   const engine = options.engine;
@@ -125,6 +127,7 @@ function start(
       ? {}
       : { capacity: typeof options.capacity === "function" ? options.capacity : async () => (options.capacity as EngineCapacity | undefined) ?? {} }),
     ...(options.profilePolicy === undefined ? {} : { profilePolicy: options.profilePolicy }),
+    ...(options.onStarted === undefined ? {} : { onStarted: options.onStarted }),
     timings: {
       restartBaseMs: options.restartBaseMs ?? 20,
       pingIntervalMs: 60_000,
@@ -275,6 +278,20 @@ describe("the resource profile a service runs in", () => {
     expect(seen.profiles).toEqual(["interactive-light"]);
     expect(serviceHost.profile?.(ADD)).toBe(RESOURCE_PROFILES["interactive-light"]);
     expect(serviceHost.resourceGrant?.(PACKAGE)).toMatchObject({ status: "granted", requested: "interactive-light", notes: [] });
+  });
+
+  it("says when a service has started, with its capability already usable", async () => {
+    activate();
+    const seen: boolean[] = [];
+    const serviceHost: ServiceHost = start({
+      capacity: roomy,
+      onStarted: () => {
+        const readiness = getCapability({ db, nodeId: NODE }, ADD, NODE)?.readiness;
+        seen.push(readiness !== undefined && isUsable(readiness));
+      },
+    });
+    await running(serviceHost);
+    await vi.waitFor(() => expect(seen).toEqual([true]));
   });
 
   it("starts a package in the larger profile it asked for when the engine can hold it", async () => {

@@ -89,6 +89,14 @@ function dispatchRefusalEn(reason: DispatchRefusal): string {
         "refused: work nobody asked for in this conversation has to name the folder or repository it may touch, " +
         `and this task named none, so ${never}`
       );
+    case "folder-moved":
+      return `stopped: ${reason.path} started leading somewhere else while the work was running, so it was ended; nothing it did was verified`;
+    case "capability-not-given":
+      return `refused: this automation was not given ${reason.ref}, so ${never}`;
+    case "effect-not-given":
+      return `refused: this routine was not allowed the ${reason.category} effect, so ${never}. Set it up again allowing that if you want it to.`;
+    case "unattended-ask":
+      return `refused: your settings ask before a ${reason.category} effect, and a routine does not wait for an answer, so ${never}`;
     case "root-not-owned":
       return `refused: ${reason.path} is not a folder this machine lets Clark work in, so ${never}`;
     case "data-class": {
@@ -168,6 +176,14 @@ function dispatchRefusalVi(reason: DispatchRefusal): string {
       return `đã từ chối: các trang web đã kiểm tra cho việc này không khớp với các trang mà mục tiêu của nó nêu; ${never}`;
     case "unscoped-background":
       return `đã từ chối: việc không ai yêu cầu trong cuộc trò chuyện này phải nêu thư mục hoặc kho mã nó được động vào, mà việc này không nêu cái nào, nên ${never}`;
+    case "folder-moved":
+      return `đã dừng: trong lúc đang chạy, ${reason.path} bắt đầu trỏ sang chỗ khác, nên lần chạy đã bị kết thúc; chưa có gì đã làm được xác minh`;
+    case "capability-not-given":
+      return `đã từ chối: việc tự động này không được cấp ${reason.ref}, nên ${never}`;
+    case "effect-not-given":
+      return `đã từ chối: routine này chưa được cho phép tác động ${reason.category}, nên ${never}. Nếu muốn, hãy đặt lại routine và cho phép điều đó.`;
+    case "unattended-ask":
+      return `đã từ chối: cài đặt của bạn yêu cầu hỏi trước tác động ${reason.category}, mà routine không chờ câu trả lời, nên ${never}`;
     case "root-not-owned":
       return `đã từ chối: ${reason.path} không phải thư mục mà máy này cho Clark làm việc, nên ${never}`;
     case "data-class": {
