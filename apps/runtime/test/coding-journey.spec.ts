@@ -606,7 +606,8 @@ describe("a labelled issue becomes a draft pull request", () => {
     );
     // The file was written and verified first; the failed test after it is what the person hears.
     expect(report.startsWith(`Không xong (${workOf(services.runtime.db, taskId)}):`)).toBe(true);
-    expect(report).toContain("run_command failed");
+    expect(report).toContain("một bước không làm được");
+    expect(report).not.toContain("run_command");
     expect(git(bare, ["branch", "--list", managedBranchFor(taskId)])).toBe("");
     expect(ghCalls()).toEqual([]);
     // The fix it wrote was never committed, so its worktree is kept, and the person is told where.

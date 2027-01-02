@@ -3,6 +3,7 @@ import type { PolicyRefusal, TaskSettleReason } from "@clarkcant/core";
 import type { ForeignOwner } from "@clarkcant/project-work";
 
 import { type CodingAgentRefusal, codingAgentProblemMessage } from "./coding-agents/texts.ts";
+import { runReportOwnerText } from "./run-report-text.ts";
 import { dispatchRefusalOwnerText, settleReasonOwnerText, waitWords } from "./task-settled-owner-text.ts";
 import { dataClassTaskRefusal } from "./send-boundary.ts";
 
@@ -177,6 +178,6 @@ function isSettleReason(reason: TaskSettledReason): reason is TaskSettleReason {
  */
 export function taskSettledText(input: { message: string; reason?: TaskSettledReason }, locale: AppIntentLocale = "vi"): string {
   const { reason } = input;
-  if (reason === undefined) return input.message;
+  if (reason === undefined) return runReportOwnerText(input.message, locale) ?? input.message;
   return isSettleReason(reason) ? settleReasonOwnerText(reason, locale) : dispatchRefusalOwnerText(reason, locale);
 }

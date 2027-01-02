@@ -4,6 +4,7 @@ import { type PolicyRefusal, type SuccessGateReason, type TaskSettleReason, quot
 import { codingAgentProblemText } from "./coding-agents/texts.ts";
 import { hostText } from "./host-text.ts";
 import { projectOwnerText } from "./project-owner-text.ts";
+import { runReportOwnerText } from "./run-report-text.ts";
 import { durationWords } from "./run-command.ts";
 import type { DispatchRefusal, InputProblem } from "./task-settled-text.ts";
 
@@ -18,6 +19,12 @@ import type { DispatchRefusal, InputProblem } from "./task-settled-text.ts";
 /** Text from elsewhere, set apart as a quotation. */
 function quoted(text: string): string {
   return `“${text}”`;
+}
+
+/** What a run reported: its tool's line worded for the owner after a colon, or other words quoted as written. */
+function runWords(summary: string, locale: AppIntentLocale): string {
+  const worded = runReportOwnerText(summary, locale);
+  return worded === undefined ? ` ${quoted(summary)}` : `: ${worded}`;
 }
 
 /** How long a task waited its turn: minutes once there are some, since nobody counts an hour in seconds. */
@@ -333,10 +340,10 @@ export function settleReasonOwnerText(reason: TaskSettleReason, locale: AppInten
       return en ? "stopped on request; the run reported nothing" : "đã dừng theo yêu cầu; lần chạy không báo lại gì";
     case "finished-after-stop": {
       if (en) {
-        const done = reason.runSummary === undefined ? "an effect it started is unsettled" : `it reported ${quoted(reason.runSummary)}`;
+        const done = reason.runSummary === undefined ? "an effect it started is unsettled" : `it reported${runWords(reason.runSummary, locale)}`;
         return `the run finished after it was asked to stop (${done}); what it did is not confirmed`;
       }
-      const done = reason.runSummary === undefined ? "một thao tác nó bắt đầu vẫn chưa ngã ngũ" : `nó báo ${quoted(reason.runSummary)}`;
+      const done = reason.runSummary === undefined ? "một thao tác nó bắt đầu vẫn chưa ngã ngũ" : `nó báo${runWords(reason.runSummary, locale)}`;
       return `lần chạy đã kết thúc sau khi được yêu cầu dừng (${done}); những gì nó làm chưa được xác nhận`;
     }
     case "effect-unsettled":
@@ -346,7 +353,8 @@ export function settleReasonOwnerText(reason: TaskSettleReason, locale: AppInten
     case "not-accepted": {
       const gate = gateText(reason.gate, locale);
       if (reason.runSummary === undefined) return gate;
-      return en ? `the run reported ${quoted(reason.runSummary)} — ${gate}` : `lần chạy báo ${quoted(reason.runSummary)} — ${gate}`;
+      const said = runWords(reason.runSummary, locale);
+      return en ? `the run reported${said} — ${gate}` : `lần chạy báo${said} — ${gate}`;
     }
     case "reconciled":
       return reconciledText(reason, locale);

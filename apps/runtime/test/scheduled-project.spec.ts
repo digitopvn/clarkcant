@@ -426,7 +426,7 @@ it("takes a provider key kept only in models.json, as chat and signal routines d
     },
     {
       taskId: approval!.task_id, approvalId: approval!.approval_id, decision: "granted",
-      decidingPrincipal: { principalId: ownerPrincipalId, kind: "user", label: "Owner" }, seenOperationDigest: approval!.operation_digest,
+      decidingPrincipal: { principalId: ownerPrincipalId, kind: "user", nodeId }, seenOperationDigest: approval!.operation_digest,
     },
   );
   expect(decided).toMatchObject({ ok: true, redispatched: true });

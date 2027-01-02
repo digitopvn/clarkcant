@@ -1,3 +1,4 @@
+import { taskSettledText } from "../src/task-settled-text.ts";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -203,6 +204,9 @@ describe("a routine with capabilities and no folder", () => {
     expect(briefs[0]).toMatchObject({ projectRoots: [], allowedCapabilityRefs: [LIST] });
     expect(calls).toEqual([{ ref: LIST, args: {} }]);
     expect(settled[0]?.outcome).toBe("succeeded");
+    // The worker's own line names its tool; the owner is told what the tool returned.
+    expect(settled[0]?.message).toContain("capability_1 reported: ");
+    expect(taskSettledText(settled[0]!, "vi")).toMatch(/^công cụ trả về “/);
   }, 30_000);
 
   /** The project-work pack as a node really boots it: declared, then probed by a worker, never registered by hand. */
