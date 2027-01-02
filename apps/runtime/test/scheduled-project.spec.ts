@@ -1,8 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { chownSync, mkdirSync, mkdtempSync, realpathSync } from "node:fs";
+import { chownSync, mkdirSync, mkdtempSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect } from "vitest";
+import { afterEach, beforeEach, describe, expect, vi } from "vitest";
 
 import { DEFAULT_EXECUTION_POLICY_CONFIG, instantSchema, type Instant } from "@clarkcant/contracts";
 import {
@@ -24,7 +24,7 @@ import { writeModelPool } from "../src/model-registry.ts";
 import { createModelTurn, type ModelTurn } from "../src/model-turn.ts";
 import { indexDirectoryPath, refreshProjectIndex } from "../src/project-finder.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
-import { createTaskDispatcher, type TaskDispatcher } from "../src/task-dispatch.ts";
+import { createTaskDispatcher, decideTaskApprovalForNode, type TaskDispatcher } from "../src/task-dispatch.ts";
 import { taskDispatchReports } from "../src/task-reporting.ts";
 import { nodeWorkerModel } from "../src/worker-model.ts";
 
@@ -103,7 +103,7 @@ beforeEach(async () => {
   await scheduleProject(messageId, "Document Atlas", "Add a README to Atlas");
 });
 
-async function scheduleProject(requestId: string, summary: string, goal: string, ownerText?: string) {
+async function scheduleProject(requestId: string, summary: string, goal: string, ownerText?: string, named?: string) {
   const { conductor, runtime: { db, identity: { nodeId, ownerPrincipalId: principalId } } } = services;
   appendMessage(db, {
     conversationId, messageId: requestId, authorNodeId: nodeId, authorPrincipalId: principalId, role: "user",
@@ -112,12 +112,12 @@ async function scheduleProject(requestId: string, summary: string, goal: string,
   }, nextMessageSequence(db, conversationId));
   const create = createAutomationTools({
     db, nodeId, principalId, conversationId, now: () => now, newId: conductor.newId, ownedRoots: services.projects.roots,
-    ownerPrincipalId: principalId, origin: () => "person", userMessageId: () => requestId,
+    ownerPrincipalId: principalId, origin: () => "person", userMessageId: () => requestId, projects: services.projects,
   }).find((tool) => tool.name === "create_automation")!;
   const at = instantSchema.parse(new Date(Date.parse(now) + 60_000).toISOString());
   const setup = await create.execute({
-    summary, schedule: { at }, action: "task", goal,
-    repositories: [repository], allowedEffects: ["read", "local-write"],
+    summary, schedule: named === undefined ? { at } : { afterMinutes: 1 }, action: "task", goal,
+    ...(named === undefined ? { repositories: [repository] } : { project: named }), allowedEffects: ["read", "local-write"],
   });
   expect(setup.text).toContain("Set up.");
   now = at;
@@ -125,6 +125,7 @@ async function scheduleProject(requestId: string, summary: string, goal: string,
 
 afterEach(async () => {
   await settled();
+  vi.unstubAllEnvs();
   try {
     await shutdown();
   } finally {
@@ -372,4 +373,84 @@ it("rechecks a writer's lease and rejects a change of scope while the task waits
   expect(messagesSince(db, conversationId, 0).filter((m) => m.role === "assistant")).toHaveLength(1);
   expect(allRows(db, "SELECT run_id FROM runs")).toEqual([]);
   expect(dispatcher.work()).toEqual([]);
+});
+
+const keyed = () => ({
+  CC_MODEL_PROVIDER: "openai", CC_MODEL_ID: "gpt-4o-mini", PI_CODING_AGENT_DIR: join(dir, "pi"), OPENAI_API_KEY: crypto.randomUUID(),
+});
+
+const said = () => messagesSince(services.runtime.db, conversationId, 0)
+  .filter((message) => message.role === "assistant").map((message) => JSON.stringify(message.blocks));
+
+it("says a timer that has to be approved is waiting, not running", async () => {
+  await shutdown();
+  await boot(keyed());
+  expect((await services.loadProjectWorkPack({ timeoutMs: 60_000 })).ran).toBe(true);
+  automation.tick();
+  expect(await dispatcher.drain(30_000)).toBe(true);
+  const [task] = allRows<{ state: string }>(services.runtime.db, "SELECT state FROM tasks");
+  expect(task?.state).toBe("waiting_approval");
+  expect(said().join("\n")).not.toContain("is running on this machine");
+  expect(said()[0]).toContain("waiting for your approval in the inbox");
+  const notices = allRows<{ body: string }>(services.runtime.db, "SELECT body FROM notifications WHERE source_kind = 'automation'");
+  expect(notices.map((row) => row.body).join("\n")).not.toContain("is running on this machine");
+});
+
+it("takes a provider key kept only in models.json, as chat and signal routines do", async () => {
+  await shutdown();
+  const agentDir = join(dir, "pi");
+  mkdirSync(agentDir, { recursive: true });
+  writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: { homelab: {
+    baseUrl: "http://127.0.0.1:9/v1", api: "openai-completions", apiKey: crypto.randomUUID(), models: [{ id: "small" }],
+  } } }));
+  vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
+  await boot({ CC_MODEL_PROVIDER: "homelab", CC_MODEL_ID: "small", PI_CODING_AGENT_DIR: agentDir });
+  expect((await services.loadProjectWorkPack({ timeoutMs: 60_000 })).ran).toBe(true);
+  automation.tick();
+  expect(await dispatcher.drain(30_000)).toBe(true);
+  expect(pendingRuns(services.conductor)).toEqual([]);
+  // The default policy asks before this edit: the run was admitted that far, and no provider was called.
+  expect(allRows(services.runtime.db, "SELECT state FROM tasks")).toEqual([{ state: "waiting_approval" }]);
+
+  // Approved after a restart, before any route was asked for: the key is still found.
+  await shutdown();
+  await boot({ CC_MODEL_PROVIDER: "homelab", CC_MODEL_ID: "small", PI_CODING_AGENT_DIR: agentDir });
+  expect((await services.loadProjectWorkPack({ timeoutMs: 60_000 })).ran).toBe(true);
+  const { db, identity: { nodeId, ownerPrincipalId } } = services.runtime;
+  const [approval] = allRows<{ approval_id: string; task_id: string; operation_digest: string }>(db,
+    "SELECT approval_id, task_id, operation_digest FROM approvals WHERE decision = 'pending'");
+  const decided = decideTaskApprovalForNode(
+    {
+      coordination: { db, nodeId, now: () => services.conductor.now(), newId: services.conductor.newId },
+      dispatch: (input) => dispatcher.dispatch(input),
+    },
+    {
+      taskId: approval!.task_id, approvalId: approval!.approval_id, decision: "granted",
+      decidingPrincipal: { principalId: ownerPrincipalId, kind: "user", label: "Owner" }, seenOperationDigest: approval!.operation_digest,
+    },
+  );
+  expect(decided).toMatchObject({ ok: true, redispatched: true });
+  expect(await dispatcher.drain(60_000)).toBe(true);
+  // The provider at that address refuses the connection; what matters is that the run got as far as a worker.
+  expect(said().join("\n")).not.toContain("check the timer");
+});
+
+it("names the missing folder, and moves the inbox notice on to the reason that holds now", async () => {
+  // A timer that named its project, as a person does; the one from setup is removed first.
+  services.runtime.db.prepare("DELETE FROM persistent_intents").run();
+  await scheduleProject("msg_named", "Guide Atlas", "Write the guide", "In one minute, write the guide in project Atlas.", "Atlas");
+  const moved = `${repository}-moved`;
+  renameSync(repository, moved);
+  const notice = () => allRows<{ body: string; read_at: string | null }>(services.runtime.db,
+    "SELECT body, read_at FROM notifications WHERE source_kind = 'automation'");
+  automation.tick();
+  expect(pendingRuns(services.conductor)).toMatchObject([{ reason: expect.stringMatching(/folder is accessible/) }]);
+  expect(notice()).toEqual([{ body: expect.stringContaining("folder is accessible"), read_at: null }]);
+  services.runtime.db.prepare("UPDATE notifications SET read_at = ?").run(now);
+
+  renameSync(moved, repository);
+  automation.tick();
+  expect(pendingRuns(services.conductor)).toMatchObject([{ reason: expect.stringMatching(/provider key/) }]);
+  expect(notice()).toEqual([{ body: expect.stringContaining("provider key"), read_at: null }]);
+  expect(said()).toHaveLength(1);
 });

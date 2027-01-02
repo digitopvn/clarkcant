@@ -11,7 +11,7 @@ import {
 } from "@clarkcant/core";
 import { GITHUB_PROVIDER, githubRepositoryFromRemote, remoteMatchesRepository, webhookSourceOfTopic } from "@clarkcant/signal-sources";
 import {
-  getIntentRunByTask, getPersistentIntent, getSignalDelivery, getTask, nextTimerFireAfter, setIntentRunState,
+  getIntentRunByTask, getPersistentIntent, getSignalDelivery, getTask, nextTimerFireAfter, rewriteNotificationByKey, setIntentRunState,
 } from "@clarkcant/storage";
 
 import { stopHolding } from "./application/emergency-stop.ts";
@@ -385,7 +385,16 @@ export function startAutomationService(
         const why = wait ? words.scheduledWait[wait] : words.waitingForCapability;
         // Keep the current reason available through list_automations without repeating the initial notice.
         if (!prepared.newlyParked && (!wait || run.reason)) {
-          if (wait && run.reason !== why) setIntentRunState(deps.db, run.runId, "pending", now(), why);
+          if (wait && run.reason !== why) {
+            setIntentRunState(deps.db, run.runId, "pending", now(), why);
+            // Not said again in the conversation; the inbox entry moves on to the reason that holds now.
+            rewriteNotificationByKey(deps.db, {
+              principalId: services.runtime.identity.ownerPrincipalId,
+              dedupKey: `automation:${run.runId}:waiting`,
+              body: words.parked(prepared.intent.summary, because, why),
+              unread: wait !== "busy" && wait !== "loading",
+            });
+          }
           return;
         }
         const text = words.parked(prepared.intent.summary, because, why);
@@ -411,7 +420,14 @@ export function startAutomationService(
         // the inbox as well, because nobody asked for it just now: work that starts on its own is something to find.
         const { identity: { nodeId } } = services.runtime;
         const elsewhere = prepared.executionNodeId === nodeId ? undefined : peerName(deps.db, prepared.executionNodeId, ownerHostText(services.runtime));
-        const text = words.started(prepared.intent.summary, because, elsewhere);
+        const asksFirst = elsewhere === undefined && services.taskDispatch?.asksBeforeRunning?.({
+          taskId: prepared.taskId,
+          capabilityRef: prepared.capabilityRef,
+          executionNodeId: prepared.executionNodeId,
+        }) === true;
+        const text = asksFirst
+          ? words.startedAsking(prepared.intent.summary, because)
+          : words.started(prepared.intent.summary, because, elsewhere);
         say(prepared.intent.conversationId, text);
         if (!inboxQuiet(prepared.intent, "succeeded")) {
           tryRecordNodeNotice(services, {

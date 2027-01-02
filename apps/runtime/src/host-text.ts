@@ -183,6 +183,7 @@ export interface HostText {
     /** Why a run for another node is refused: no live grant lets that node run it. */
     noLiveGrant: (machine: string) => string;
     /** `peer` names the machine its work runs on, when that is not this one. */
+    startedAsking: (summary: string, because: string) => string;
     started: (summary: string, because: string, peer?: string) => string;
     deadSignalTitle: string;
     deadSignal: (what: string) => string;
@@ -858,6 +859,8 @@ const VI: HostText = {
     wrongClone: (path, where, expected) => `${path} là bản sao của ${where}, không phải ${expected}`,
     notGitHubRemote: "một địa chỉ không phải kho mã trên GitHub",
     noLiveGrant: (machine) => `không còn quyền nào đang hiệu lực cho phép ${machine} chạy việc này; hãy nhờ Clark thiết lập lại`,
+    startedAsking: (summary, because) =>
+      `Việc tự động "${summary}" đã khớp ${because}, nhưng chưa chạy: đang chờ bạn duyệt trong hộp thư.`,
     started: (summary, because, peer) =>
       `Việc tự động "${summary}" bắt đầu vì ${because} và đang chạy trên ${peer ?? "máy này"}.`,
     deadSignalTitle: "Có một sự kiện không xử lý được",
@@ -1484,6 +1487,8 @@ const EN: HostText = {
     wrongClone: (path, where, expected) => `${path} is a clone of ${where}, not ${expected}`,
     notGitHubRemote: "a remote that is not a GitHub repository",
     noLiveGrant: (machine) => `no live grant lets ${machine} run it any more; ask Clark to set it up again`,
+    startedAsking: (summary, because) =>
+      `The automation "${summary}" matched ${because}, but is not running yet: it is waiting for your approval in the inbox.`,
     started: (summary, because, peer) =>
       `The automation "${summary}" started because of ${because} and is running on ${peer ?? "this machine"}.`,
     deadSignalTitle: "An event could not be handled",
