@@ -14,7 +14,7 @@ import { VirtualTranscript, type VirtualTranscriptProps } from "../VirtualTransc
 import { arrivedAfter, currentTurnStart, waitingOnPerson } from "./current-turn.ts";
 import { dayStarts } from "./day-labels.ts";
 import { useStageView } from "./shell-store.ts";
-import { useStageSlots, wasSpoken } from "./stage-presence.ts";
+import { showStageWaiting, useStageSlots, wasSpoken } from "./stage-presence.ts";
 import { StageCards, StageHeadline, StageReferences, StageSteps } from "./stage-results.tsx";
 import { onlyResults, replyHeadline, resultsIn, stageResults, turnElapsedMs, turnSteps, withoutLifted, type StageResult } from "./turn-view.ts";
 
@@ -183,10 +183,14 @@ export function StageTranscript({ pending, ...props }: VirtualTranscriptProps & 
   // A message with something taken out is the same object for as long as the same things are, so its row stays still.
   const trimmed = useRef(new WeakMap<Message, { key: string; message: Message }>());
 
+  // Said before the layout is drawn, which gives a waiting card the room it needs.
+  const waiting = view.active ? waitingOnPerson(messages, props.blockActions, Date.now()) : new Set<string>();
+  useLayoutEffect(() => showStageWaiting(waiting.size > 0), [waiting.size]);
+  useLayoutEffect(() => () => showStageWaiting(false), []);
+
   if (!view.active) return <VirtualTranscript {...props} />;
 
   const start = currentTurnStart(messages, props.undoIndex, pending);
-  const waiting = waitingOnPerson(messages, props.blockActions, Date.now());
   // What is being watched, heard or worked in stays where it is: a card stays a card, and a row stays a row.
   const used = (onCard: boolean, id: string): boolean => [embed, keyboard].some((use) => use?.onCard === onCard && use.messageId === id);
   const inCard = (id: string): boolean => playingOnStage.has(id) || used(true, id);

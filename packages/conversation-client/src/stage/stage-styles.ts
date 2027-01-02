@@ -7,6 +7,8 @@
 const S = '.cc-shell[data-experience="stage"]';
 const CLOSED = `${S}[data-stage-chat="closed"]`;
 const OPEN = `${S}[data-stage-chat="open"]`;
+/** A card waits for the person and stands in the conversation, not beside the Orb. */
+const HELD = `${S}[data-stage-card]`;
 /** From this width the drawer sits beside the stage; below it, the drawer is the screen. */
 const WIDE = "900px";
 /** A collapsed voice session without a website review's outcome, which needs its own shape (`styles/voice.ts`). */
@@ -337,8 +339,10 @@ ${S} .cc-onstage-ref-mark {
   ${OPEN} .cc-body { --cc-notice-inset-end: calc(408px + 32px); }
   ${OPEN} .cc-body > .cc-pin-expanded:has([data-offscreen-playing]) { z-index: 3; }
   /* The canvas takes the stage's column, so pins and an open view stand in the drawer with the conversation. */
-  ${OPEN}[data-canvas-open] .cc-body > :is(.cc-pins, .cc-pin-expanded) { grid-column: 2; grid-row: auto; margin-top: 0; }
-  ${OPEN}[data-canvas-open] .cc-body > .cc-pin-expanded { max-height: 40dvh; padding-inline: var(--cc-space-md); }
+  ${OPEN}[data-canvas-open] .cc-body > :is(.cc-pins, .cc-pin-expanded) { grid-column: 2; margin-top: 0; visibility: visible; }
+  /* Each in a row of its own between the conversation and what is typed, where nothing is placed over the other. */
+  ${OPEN}[data-canvas-open] .cc-body > .cc-pin-expanded { grid-row: 3; max-height: 40dvh; padding-inline: var(--cc-space-md); }
+  ${OPEN}[data-canvas-open] .cc-body > .cc-pins { grid-row: 4; }
   /* The shelf shares its cell with an open view, whose close button is in the same line: only the pins take a press. */
   ${OPEN} .cc-body > .cc-pins { pointer-events: none; }
   ${OPEN} .cc-body > .cc-pins > * { pointer-events: auto; }
@@ -398,6 +402,31 @@ ${S} .cc-onstage-ref-mark {
   ${VOICE_BAR} .cc-voice-status { max-width: 9ch; }
   ${VOICE_BAR} .cc-voice-action-icon, ${VOICE_BAR} [data-voice-mute] .cc-voice-action-icon { width: 36px; height: 36px; }
   ${VOICE_BAR} .cc-onstage-stop { width: 40px; padding: 0; gap: 0; font-size: 0; }
+}
+/*
+ * A card that waits for the person has the room: the conversation takes what it needs, and the Orb keeps what is left,
+ * or steps aside where that would not hold it. A short window never squeezes the card to a line under it.
+ */
+${HELD}[data-stage-chat="closed"] .cc-body > .cc-onstage-top {
+  display: block; flex: 1 1 0; min-height: 0; overflow: hidden; margin: 0; padding: 0; container: cc-stage-hero / size;
+}
+${HELD}[data-stage-chat="closed"][data-canvas-open] .cc-body > .cc-onstage-top { display: none; }
+${HELD}[data-stage-chat="closed"] .cc-body > .cc-scroll { flex: 0 1 auto; min-height: 0; margin-top: 0; }
+${HELD}[data-stage-chat="closed"] .cc-body > .cc-pin-expanded { flex: 0 1 auto; min-height: 0; overflow: auto; }
+@container cc-stage-hero (max-height: 279px) {
+  ${HELD} .cc-onstage-core { display: none; }
+}
+/*
+ * On a short window there is no room for an open view or pinned widgets beside it: they wait, still open, until the card
+ * is answered. The open chat gives up its heading's second line and puts what is typed beside its controls.
+ */
+@media (max-height: 599.98px) {
+  ${HELD}[data-stage-chat="closed"] .cc-body > :is(.cc-pins, .cc-pin-expanded) { display: none; }
+  ${HELD}[data-stage-chat="open"] .cc-onstage-chat-head { padding-block: 4px; }
+  ${HELD}[data-stage-chat="open"] .cc-onstage-chat-head p { display: none; }
+  ${HELD}[data-stage-chat="open"] .cc-composer-wrap { padding-block: 4px; }
+  ${HELD}[data-stage-chat="open"] .cc-composer { flex-wrap: nowrap; padding-block: 4px; }
+  ${HELD}[data-stage-chat="open"] .cc-composer-field { order: 0; flex-basis: auto; }
 }
 /* A chord is only said to a keyboard that has room for it. */
 @media (max-width: 899.98px), (hover: none) and (pointer: coarse) {

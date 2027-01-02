@@ -25,7 +25,7 @@ import { auraState, runningSatellites } from "./orb-state.ts";
 import { ProjectPill } from "./project-pill.tsx";
 import { loadShell, showStageView, useShownShell } from "./shell-store.ts";
 import { StageLinks } from "./stage-links.tsx";
-import { showStageSlots, useStageVoice } from "./stage-presence.ts";
+import { showStageSlots, useStageVoice, useStageWaiting } from "./stage-presence.ts";
 import { followStagePalette, installStageLayout } from "./stage-sheets.ts";
 
 export interface StageShellProps {
@@ -148,9 +148,11 @@ interface Targets {
   voiceBar: Element | null;
   canvasOpen: boolean;
   pinned: boolean;
+  /** A widget or a dashboard opened to be worked in, which takes the stage (`editor-window-styles.ts`). */
+  openView: boolean;
 }
 
-const NO_TARGETS: Targets = { status: null, context: null, model: null, theme: null, chat: null, composer: null, voiceBar: null, canvasOpen: false, pinned: false };
+const NO_TARGETS: Targets = { status: null, context: null, model: null, theme: null, chat: null, composer: null, voiceBar: null, canvasOpen: false, pinned: false, openView: false };
 
 function applePlatform(): boolean {
   return typeof navigator !== "undefined" && /mac|iphone|ipad|ipod/i.test(navigator.platform);
@@ -174,6 +176,7 @@ function Stage({ shell, ...props }: StageShellProps & { shell: HTMLDivElement })
   const [targets, setTargets] = useState<Targets>(NO_TARGETS);
   const satellites = useRunningWork(client, props.workKey);
   const voice = useStageVoice();
+  const waiting = useStageWaiting();
   const { diameter, room } = useWindowFit(chatOpen, props.hero);
   const [frame, setFrame] = useState<HTMLDivElement | null>(null);
   const [orb, setOrb] = useState<HTMLDivElement | null>(null);
@@ -213,11 +216,16 @@ function Stage({ shell, ...props }: StageShellProps & { shell: HTMLDivElement })
   }, [asked, client, said, shell]);
 
   // Cards stay in the transcript while the canvas covers the stage, or pinned widgets already stand beside the chat.
-  const lift = room && !targets.canvasOpen && !(chatOpen && targets.pinned);
+  // A card that waits for the person stays there too while an open view takes the stage's place for it.
+  const lift = room && !targets.canvasOpen && !(chatOpen && targets.pinned) && !(waiting && !chatOpen && targets.openView);
+  // Waiting and not beside the Orb: the card is given the room, and the rest of the stage keeps what it leaves.
+  const held = waiting && !lift;
   useLayoutEffect(() => {
     shell.dataset.stageChat = chatOpen ? "open" : "closed";
+    if (held) shell.dataset.stageCard = "true";
+    else delete shell.dataset.stageCard;
     showStageView({ active: true, chatOpen, lift });
-  }, [chatOpen, lift, shell]);
+  }, [chatOpen, held, lift, shell]);
   useLayoutEffect(() => {
     if (statusOpen) shell.dataset.stageStatus = "open";
     else delete shell.dataset.stageStatus;
@@ -226,6 +234,7 @@ function Stage({ shell, ...props }: StageShellProps & { shell: HTMLDivElement })
     () => () => {
       delete shell.dataset.stageStatus;
       delete shell.dataset.stageChat;
+      delete shell.dataset.stageCard;
       showStageView({ active: false, chatOpen: false, lift: false });
     },
     [shell],
@@ -247,6 +256,7 @@ function Stage({ shell, ...props }: StageShellProps & { shell: HTMLDivElement })
       voiceBar: shell.querySelector('.cc-voice-scrim[data-voice-collapsed="true"] .cc-voice-controls'),
       canvasOpen: shell.hasAttribute("data-canvas-open"),
       pinned: shell.querySelector(".cc-body > :is(.cc-pins, .cc-pin-expanded)") !== null,
+      openView: shell.querySelector(".cc-body > .cc-pin-expanded :is(.cc-widget-frame, [data-dashboard-host])") !== null,
     };
     setTargets((current) => ((Object.keys(next) as (keyof Targets)[]).every((key) => current[key] === next[key]) ? current : next));
   });

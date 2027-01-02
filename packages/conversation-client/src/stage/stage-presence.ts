@@ -44,6 +44,11 @@ export const useStageSlots = slots.use;
 /** Open the chat drawer, where the history is. Does nothing in the classic layout, which shows it already. */
 export const openStageChat = (): void => slots.get()?.openChat();
 
+const waiting = store(false);
+/** Whether a card in the conversation waits for the person's answer. */
+export const showStageWaiting = waiting.set;
+export const useStageWaiting = waiting.use;
+
 export interface StageVoice {
   readonly state: VoiceState;
   readonly muted: boolean;
