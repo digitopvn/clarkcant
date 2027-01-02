@@ -130,6 +130,10 @@ for (const [width, height] of [
     const answers = asked.locator("[data-question-option], [data-question-answer]");
     await expect(answers.first()).toBeInViewport({ ratio: 1 });
     await expect.poll(() => pressable(answers.first())).toBe(true);
+    // A person reads the question before answering. Drawn where the widget was, its answers take a press only once the
+    // host has given them that moment.
+    await page.waitForTimeout(1_500);
+    await expect(answers.first()).not.toHaveAttribute("aria-disabled", "true");
     await answers.first().click();
     await expect(asked).toHaveAttribute("data-answered", "true", { timeout: 20_000 });
   });
