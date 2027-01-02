@@ -432,11 +432,16 @@ void main() {
   float surfaceLight = smoothstep(0.35, 0.75, dot(u_canvas, vec3(0.2126, 0.7152, 0.0722)));
 
   bool classic = u_style > 0.5 && u_style < 1.5;
-  vec3 glass;
-  if (classic) {
-    glass = classicGlass(p, r, R_local, inside, touch, surfaceLight);
-  } else {
-    glass = deepShell(p, r, R_local, inside, touch);
+  // Only the ball has an interior. Most of the canvas is the light around it, where the colour is the halo's whatever
+  // the glass would have been, so the interior is not computed there: on a machine that draws WebGL with its CPU, a large
+  // orb otherwise costs frames.
+  vec3 glass = vec3(0.0);
+  if (inside > 0.0) {
+    if (classic) {
+      glass = classicGlass(p, r, R_local, inside, touch, surfaceLight);
+    } else {
+      glass = deepShell(p, r, R_local, inside, touch);
+    }
   }
 
   // The pool of light at the pointer. It is added on both sides of the silhouette, because a
