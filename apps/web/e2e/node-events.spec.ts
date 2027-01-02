@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { test } from "./layout-journeys.ts";
 
 /**
  * The page's one event stream, in a real browser: an idle conversation asks nothing on a timer, what another surface

@@ -3,7 +3,8 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { expect, type Locator, test, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
+import { test } from "./layout-journeys.ts";
 
 import { rgbaPng } from "../../runtime/src/test-support/fake-image-service.ts";
 import { closePageAfterEach } from "./close-page.ts";

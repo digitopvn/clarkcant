@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
+import { test } from "./layout-journeys.ts";
 
 const DATA_DIR = join(process.cwd(), ".data", "e2e");
 const NODE_PORT = process.env.CC_E2E_NODE_PORT;
@@ -127,12 +128,15 @@ test("the conversation tree is keyboard accessible, host-persisted and responsiv
   await expect(page.locator(`[data-pin-live='${pin.pinId}']`)).toHaveCount(0);
 
   const inlineTree = page.getByRole("tree", { name: "Dự án" }).first();
-  const reducedMotion = await inlineTree.locator("[data-tree-row='project']").evaluate((element) => {
-    const style = getComputedStyle(element);
-    return { animation: style.animationName, transition: style.transitionDuration };
-  });
-  expect(reducedMotion.animation).toBe("none");
-  expect(reducedMotion.transition.split(",").every((part) => Number.parseFloat(part) === 0)).toBe(true);
+  // Unpinning can let the stage lift the card again, which redraws it: a row read mid-redraw says nothing, so read again.
+  await expect
+    .poll(() =>
+      inlineTree.locator("[data-tree-row='project']").evaluate((element) => {
+        const style = getComputedStyle(element);
+        return { animation: style.animationName, instant: style.transitionDuration.split(",").every((part) => Number.parseFloat(part) === 0) };
+      }),
+    )
+    .toEqual({ animation: "none", instant: true });
 
   await page.screenshot({ path: testInfo.outputPath("tree-1280-dark.png"), fullPage: false });
   await page.setViewportSize({ width: 390, height: 844 });

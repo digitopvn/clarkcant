@@ -2,7 +2,8 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { expect, test, type Browser, type Page } from "@playwright/test";
+import { expect, type Browser, type Page } from "@playwright/test";
+import { inTranscript, test } from "./layout-journeys.ts";
 
 import { answerAloud, expectAsked, optionOf, question, reachByKeyboard } from "./journeys/question-ways.ts";
 import { openBench, type ReleaseBench, type Way } from "./journeys/release-bench.ts";
@@ -75,8 +76,8 @@ async function askedWhichName(browser: Browser, way: Way, run: (bench: Asked) =>
       oneRunOn: async (chosen) => {
         const [other] = (Object.keys(FILES) as Spelling[]).filter((name) => name !== chosen);
         await expect.poll(() => agents.reached("claude", "chosen"), { timeout: 30_000 }).toBe(true);
-        await expect(page.getByText(`${chosen} (${FILES[chosen]})`)).toBeVisible();
-        await expect(page.getByText("Đó là mặc định, vì bạn chưa chọn mức nào khác"), "told while it works, not only in its report").toHaveCount(1);
+        await expect(inTranscript(page).getByText(`${chosen} (${FILES[chosen]})`)).toBeVisible();
+        await expect(inTranscript(page).getByText("Đó là mặc định, vì bạn chưa chọn mức nào khác"), "told while it works, not only in its report").toHaveCount(1);
         agents.release("claude", "chosen");
         await expect.poll(() => runs().map(({ id }) => taskState(id)), { timeout: 30_000 }).toEqual(["succeeded"]);
         expect(agents.notes("claude", "launches")).toHaveLength(1);

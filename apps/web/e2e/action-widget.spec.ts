@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 
-import { STAGE_RUN, test } from "./layout-journeys.ts";
+import { placedCard, test } from "./layout-journeys.ts";
 import { holdNodeEvents } from "./node-events-hold.ts";
 
 /**
@@ -84,13 +84,7 @@ async function place(page: Page, kind: "view" | "agent" | "invoke" | "workflow" 
   const before = await page.locator("[data-action-widget]").count();
   await say(page, `đặt nút ${kind}`);
   await expect(page.locator("[data-action-widget]")).toHaveCount(before + 1, { timeout: 20_000 });
-  // By position, not `.last()`: a later button must not move this locator onto itself.
-  const card = page.locator(".cc-onstage-result:has([data-action-widget])");
-  if (!STAGE_RUN || (await card.count()) === 0) return page.locator("[data-action-widget]").nth(before);
-  // The stage lifts the newest button out of its reply and puts it back when a later turn makes something new, so its
-  // position does not last: it is followed by its message instead.
-  const message = await card.getAttribute("data-stage-message");
-  return page.locator(`[data-stage-message="${message}"] [data-action-widget], [data-row-id="${message}"] [data-action-widget]`);
+  return placedCard(page, "[data-action-widget]", before);
 }
 
 /** Tag and attribute names only: what a button looks like structurally, with everything its props say removed. */

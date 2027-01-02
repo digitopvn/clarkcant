@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, type APIRequestContext, type Page } from "@playwright/test";
+import { STAGE_RUN, test } from "./layout-journeys.ts";
 
 import { closePageAfterEach } from "./close-page.ts";
 import { holdVoiceAudio } from "./hold-voice-audio.ts";
@@ -187,7 +188,8 @@ test("switching overviews mid-sentence skips the action until the person asks ag
   await openVoice(page);
   await whilePaused(async () => {
     await expect.poll(() => focus).toBe(first);
-    await page.locator("[data-voice-minimize]").click();
+    // Out of the way of the view to change. On the stage the session is already its small bar.
+    if (!STAGE_RUN) await page.locator("[data-voice-minimize]").click();
     await page.locator("[data-close-live]").click();
     await expect(period).toHaveCount(0);
     await open.last().click();

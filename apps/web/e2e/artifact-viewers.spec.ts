@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
+import { placedCard, test } from "./layout-journeys.ts";
 
 /**
  * A block of code, a diff and a file, placed in the conversation and browsed in the library.
@@ -61,7 +62,7 @@ async function place(page: Page, which: Which): Promise<Locator> {
   await say(page, `đặt ${which}`);
   await expect(page.locator(selector)).toHaveCount(before + 1, { timeout: 20_000 });
   // By position, not `.last()`: a later card must not move this locator onto itself.
-  return page.locator(selector).nth(before);
+  return placedCard(page, selector, before);
 }
 
 async function placeAll(page: Page): Promise<{ code: Locator; diff: Locator; file: Locator }> {

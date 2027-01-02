@@ -5,7 +5,8 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
+import { test } from "./layout-journeys.ts";
 
 import { startOwnNode } from "./own-node.ts";
 import { formatFileSize } from "../../../packages/conversation-client/src/attachments.ts";

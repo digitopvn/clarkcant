@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
+import { test } from "./layout-journeys.ts";
 
 import { controlAppProgress, measureVoiceTurn } from "./voice-turn-timing.ts";
 

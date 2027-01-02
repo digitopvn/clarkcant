@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
+import { expect, type Page, type WebSocketRoute } from "@playwright/test";
+import { replyCards, test } from "./layout-journeys.ts";
 
 /**
  * What the page does when a reply, a socket or a setting changes under it.
@@ -104,7 +105,7 @@ test("Open on an earlier conversation does not drop what is being written", asyn
   await composer(page).fill("/sessions");
   await composer(page).press("Escape");
   await composer(page).press("Enter");
-  const open = page.locator('.cc-row[data-role="assistant"] [data-command="sessions"]').last().getByRole("button", { name: "Mở" }).first();
+  const open = replyCards(page, '[data-command="sessions"]').last().getByRole("button", { name: "Mở" }).first();
   await expect(open).toBeVisible({ timeout: 20_000 });
 
   await composer(page).fill("câu đang viết dở");

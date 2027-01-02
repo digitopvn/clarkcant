@@ -1,6 +1,7 @@
 import { join } from "node:path";
 
-import { expect, test, type FrameLocator, type Page } from "@playwright/test";
+import { expect, type FrameLocator, type Page } from "@playwright/test";
+import { replyCards, test } from "./layout-journeys.ts";
 
 import { closePageAfterEach } from "./close-page.ts";
 import { type OwnNode, startOwnNode } from "./own-node.ts";
@@ -48,7 +49,8 @@ async function make(page: Page, sentence: string): Promise<FrameLocator> {
   const before = await openers.count();
   await say(page, sentence);
   await expect(openers).toHaveCount(before + 1, { timeout: 30_000 });
-  await openers.last().click();
+  // The newest one. Not by page order: the stage lifts the current turn's card ahead of the transcript.
+  await replyCards(page, "[data-open-live]").last().click();
   await expect(page.locator("[data-pin-live] [data-widget-frame][data-frame-status='ready']")).toBeVisible({ timeout: 20_000 });
   return frameOf(page);
 }

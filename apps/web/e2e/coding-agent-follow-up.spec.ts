@@ -2,7 +2,8 @@ import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { cardsReturned, inTranscript, test } from "./layout-journeys.ts";
 
 import { optionOf, question } from "./journeys/question-ways.ts";
 import { openBench } from "./journeys/release-bench.ts";
@@ -74,7 +75,7 @@ for (const way of ["voice", "chat"] as const) {
       await expect.poll(() => record().done.map(({ kind, target }) => `${kind} ${target}`), { timeout: 40_000 })
         .toEqual(["code rt_claude_code demo-app", `review rt_codex ${first()}`]);
       await expect(page.getByText("Claude Code đã xong nên Codex bắt đầu làm.")).toHaveCount(1);
-      await expect(page.getByText(/Xong \(Codex/u)).toBeVisible({ timeout: 40_000 });
+      await expect(inTranscript(page).getByText(/Xong \(Codex/u)).toBeVisible({ timeout: 40_000 });
       expect(["claude", "codex"].map((agent) => agents.notes(agent as "claude", "launches").length)).toEqual([1, 1]);
       await expect(mark).toHaveCount(0, { timeout: 15_000 });
     } finally {
@@ -124,17 +125,18 @@ test("when the first one fails the person is told why, and one press starts the 
     await tell(THEN_CODEX);
     await expect(page.locator('[data-background-agent][data-background-status="queued"]')).toHaveCount(1, { timeout: 15_000 });
     agents.release("claude", "on");
-    await expect(page.getByText(/^Claude Code chưa làm xong việc của nó nên Codex chưa bắt đầu/u)).toBeVisible({ timeout: 40_000 });
+    await expect(inTranscript(page).getByText(/^Claude Code chưa làm xong việc của nó nên Codex chưa bắt đầu/u)).toBeVisible({ timeout: 40_000 });
     await expect(question(page)).toContainText("Nó sẽ nhận các tệp như Claude Code để lại.");
     expect(agents.notes("codex", "launches")).toHaveLength(0);
     await question(page).scrollIntoViewIfNeeded();
     await shoot(page, "desktop-held");
     await page.setViewportSize({ width: 390, height: 844 });
+    await cardsReturned(page);
     await question(page).scrollIntoViewIfNeeded();
     await shoot(page, "phone-held");
     await optionOf(page, "Vẫn cho Codex bắt đầu").click();
     await expect(question(page)).toHaveAttribute("data-answered", "true");
-    await expect(page.getByText(/Xong \(Codex/u)).toBeVisible({ timeout: 40_000 });
+    await expect(inTranscript(page).getByText(/Xong \(Codex/u)).toBeVisible({ timeout: 40_000 });
     expect(agents.notes("codex", "launches")).toHaveLength(1);
   } finally {
     await bench.close();

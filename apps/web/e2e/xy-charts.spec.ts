@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
+import { placedCard, test } from "./layout-journeys.ts";
 
 /**
  * Area and scatter charts, placed in the conversation and browsed in the library.
@@ -54,7 +55,7 @@ async function place(page: Page, which: Which): Promise<Locator> {
   const before = await page.locator(CHARTS).count();
   await say(page, `đặt biểu đồ ${which}`);
   await expect(page.locator(CHARTS)).toHaveCount(before + 1, { timeout: 20_000 });
-  return page.locator(CHARTS).nth(before);
+  return placedCard(page, CHARTS, before);
 }
 
 /** Which conversation the page is in, read from the requests the page itself makes for it. */
@@ -100,7 +101,6 @@ test("an area chart hides a series from its legend, selects a point from the key
   await page.emulateMedia({ colorScheme: "dark" });
   const conversation = watchConversation(page);
   await openApp(page);
-  const before = await page.locator(CHARTS).count();
   const chart = await place(page, "vùng");
 
   // The rows are a sample and the chart says so; nothing claims to be live.
@@ -158,7 +158,7 @@ test("an area chart hides a series from its legend, selects a point from the key
 
   // After a reload the chart is drawn as it was left.
   await openApp(page);
-  const again = page.locator(CHARTS).nth(before);
+  const again = chart;
   await expect(again.locator("[data-series='failures']")).toHaveAttribute("aria-pressed", "false", { timeout: 20_000 });
   await expect(again.locator("[data-selected-point='runs#1']")).toContainText("Lượt chạy · W36");
 

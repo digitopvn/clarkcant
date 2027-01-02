@@ -2,7 +2,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { cardsReturned, inTranscript, STAGE_RUN, test } from "./layout-journeys.ts";
 
 import { openBench } from "./journeys/release-bench.ts";
 
@@ -67,11 +68,17 @@ test("the changed files go into the project as chosen, beside the person's own w
     expect(existsSync(mine("cai-dat/ghi-chu.md"))).toBe(false);
     expect(readFileSync(mine("account.ts"), "utf8")).toContain("return 7;");
     // The conversation has it too, for whoever reads on elsewhere.
-    await expect(page.getByText(/Thay đổi của Claude Code đã nằm trong thư mục demo-app/u)).toBeVisible();
+    await expect(inTranscript(page).getByText(/Thay đổi của Claude Code đã nằm trong thư mục demo-app/u)).toBeVisible();
 
     // On a phone in the dark, the rest goes in and all of it comes out.
     await page.emulateMedia({ colorScheme: "dark" });
     await page.setViewportSize({ width: 390, height: 844 });
+    await cardsReturned(page);
+    // A narrow stage has no room for the card and draws it in its reply anew, where the comparison is asked for again.
+    if (STAGE_RUN) {
+      await compare.click();
+      await opener.click();
+    }
     await changes.scrollIntoViewIfNeeded();
     await changes.getByRole("checkbox", { name: /ghi-chu/u }).check();
     await shoot(page, "phone");

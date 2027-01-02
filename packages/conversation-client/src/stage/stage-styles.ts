@@ -7,6 +7,8 @@
 const S = '.cc-shell[data-experience="stage"]';
 const CLOSED = `${S}[data-stage-chat="closed"]`;
 const OPEN = `${S}[data-stage-chat="open"]`;
+/** A card waits for the person and stands in the conversation, not beside the Orb. */
+const HELD = `${S}[data-stage-card]`;
 /** From this width the drawer sits beside the stage; below it, the drawer is the screen. */
 const WIDE = "900px";
 /** A collapsed voice session without a website review's outcome, which needs its own shape (`styles/voice.ts`). */
@@ -33,6 +35,7 @@ ${S} .cc-onstage-project-pill {
   display: inline-flex; align-items: center; gap: 6px; min-height: 34px; max-width: min(28ch, 100%);
   padding: 0 12px; border-radius: 999px; border: 1px solid var(--cc-border);
   background: var(--cc-stage-surface); color: var(--cc-text); cursor: pointer; font: inherit; font-size: var(--cc-text-label); font-weight: 600;
+  overflow: hidden;
 }
 ${S} .cc-onstage-project-pill span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 ${S} .cc-onstage-project-pill svg { flex: none; color: var(--cc-text-muted); }
@@ -67,7 +70,7 @@ ${S} .cc-onstage-chat {
   color: var(--cc-text); font: inherit; font-weight: 700; cursor: pointer;
 }
 ${S} .cc-onstage-chat[aria-expanded="true"] { background: var(--cc-stage-highlight); color: var(--cc-stage-primary); }
-${S} .cc-onstage-chat kbd, ${S} .cc-onstage-kbd {
+${S} .cc-onstage-chat kbd, ${S} .cc-onstage-model kbd, ${S} .cc-onstage-kbd {
   font: var(--cc-text-meta) var(--cc-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); color: var(--cc-text-tertiary);
 }
 
@@ -75,6 +78,9 @@ ${S} .cc-onstage-chat kbd, ${S} .cc-onstage-kbd {
 ${S} .cc-onstage-top { position: relative; z-index: 0; flex: none; box-sizing: border-box; }
 /* The canvas covers the stage. Naming the drawer's state as well outweighs both of its layouts below. */
 ${S}[data-stage-chat][data-canvas-open] .cc-onstage-top { display: none; }
+/* The desktop's Settings window and its collapsed Orb show nothing of the stage: said again so the rules above do not. */
+${S}[data-stage-chat][data-settings-window] > :is(.cc-header, .cc-body, .cc-desktop-chrome),
+${S}[data-stage-chat]:has(> .cc-desktop-collapsed) > :not(.cc-desktop-collapsed, .cc-voice-scrim) { display: none; }
 ${S} .cc-onstage-core { display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 0; }
 ${S} .cc-onstage-orb { position: relative; flex: none; }
 ${S} .cc-onstage-orb > .cc-orb-aura { position: absolute; inset: 0; }
@@ -93,7 +99,9 @@ ${S} .cc-onstage-hearing {
 ${S} .cc-onstage-result { min-width: 0; text-align: start; border-radius: 22px; }
 ${S} .cc-onstage-result:focus { outline: none; }
 ${S} .cc-onstage-result:focus-visible { outline: 2px solid var(--cc-focus); outline-offset: 3px; }
-${S} :is(.cc-onstage-result, .cc-assistant-body) > .cc-card { border-radius: 22px; box-shadow: var(--cc-stage-shadow); margin: 0; }
+${S} :is(.cc-onstage-result, .cc-assistant-body) > .cc-card { border-radius: 22px; margin: 0; }
+/* The host's own cards keep their plain surface: the stage's lift is mixed from the theme's colours (styles/cards.ts). */
+${S} :is(.cc-onstage-result, .cc-assistant-body) > .cc-card:not([data-owner="host"]) { box-shadow: var(--cc-stage-shadow); }
 ${S} .cc-onstage-result .cc-row { animation: none; }
 ${S} .cc-onstage-result .cc-assistant > .cc-avatar { display: none; }
 /* A card beside the Orb is narrow: a long line of a change wraps in it rather than running out of sight. */
@@ -201,7 +209,11 @@ ${S} .cc-onstage-stop {
   background: var(--cc-stage-danger-fill); color: var(--cc-danger); font: inherit; font-weight: 700;
 }
 ${S} .cc-onstage-stop:disabled { opacity: 0.45; cursor: default; }
-${S} .cc-model-switch:not(:has([data-model-note="true"])) { display: none; }
+/* The header's pill names the model. Where the header has no room for it, the open drawer says it beside the composer. */
+${CLOSED} .cc-model-switch:not(:has([data-model-note="true"])) { display: none; }
+@media (min-width: 600px) {
+  ${S} .cc-model-switch:not(:has([data-model-note="true"])) { display: none; }
+}
 ${CLOSED}:not([data-stage-status="open"]) .cc-hint[data-statusline="true"] { display: none; }
 ${S} .cc-onstage-details {
   display: flex; align-items: center; gap: 4px; margin: 4px auto 0; min-height: 24px; padding: 0 10px; border: 0; border-radius: 999px;
@@ -223,10 +235,12 @@ ${VOICE_BAR} .cc-voice-head { order: 1; flex: none; padding: 0; }
 ${VOICE_BAR} .cc-brand { display: none; }
 ${VOICE_BAR} .cc-voice-status { max-width: 22ch; }
 ${VOICE_BAR} .cc-voice-body { order: 2; flex: 1; min-width: 0; padding: 0; overflow: hidden; }
-/* Adding files while talking sits above the bar, like a chip, and opens upwards. */
+/* Adding files while talking sits above the bar, like a chip, and opens upwards. The small bar hides the voice screen's
+   body, so the tray that stands in it is shown again here: what waits in it is said yes to without opening the screen. */
 ${VOICE_BAR} .cc-orb-tray-wrap {
+  display: flex; visibility: visible;
   position: absolute; bottom: calc(100% + 10px); left: 50%; transform: translateX(-50%); flex-direction: column-reverse;
-  width: max-content; max-width: min(40rem, calc(100vw - 32px));
+  width: max-content; max-width: min(40rem, calc(100vw - 32px)); max-height: calc(100dvh - 130px); overflow-y: auto;
 }
 ${VOICE_BAR} .cc-orb-tray-add {
   min-height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--cc-stage-line-strong);
@@ -236,6 +250,14 @@ ${VOICE_BAR} .cc-orb-tray-wrap > .cc-desk-panel { background: var(--cc-stage-sur
 ${VOICE_BAR} [data-voice-type-instead] > span:not(.cc-voice-action-icon) {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
 }
+/* What Clark answered is said on the bar itself, as its first line: the voice screen behind it need not be opened. */
+${VOICE_BAR}:has([data-voice-transcript-agent]) { flex-wrap: wrap; border-radius: 28px; padding: 8px 10px; row-gap: 6px; }
+${VOICE_BAR}:has([data-voice-transcript-agent]) .cc-voice-body { display: contents; }
+${VOICE_BAR}:has([data-voice-transcript-agent]) .cc-voice-wave { order: 2; flex: 1 1 0; width: auto; min-width: 0; }
+${VOICE_BAR} .cc-voice-transcript-agent {
+  display: block; visibility: visible; order: -1; flex: 0 0 100%; box-sizing: border-box; max-width: none; margin: 0;
+  max-height: 4.6em; overflow-y: auto; padding: 0 14px; text-align: start; color: var(--cc-text); overflow-wrap: anywhere;
+}
 ${VOICE_BAR} .cc-voice-action { order: 3; flex: none; }
 ${VOICE_BAR} .cc-voice-action-icon { width: 40px; height: 40px; }
 ${VOICE_BAR} [data-voice-mute] { order: 0; }
@@ -244,6 +266,11 @@ ${VOICE_BAR} [data-voice-mute][data-muted="false"]:not(:disabled) .cc-voice-acti
   border-color: transparent; background: var(--cc-stage-primary); color: var(--cc-stage-on-primary); box-shadow: 0 0 0 5px var(--cc-stage-highlight);
 }
 ${VOICE_BAR} .cc-onstage-stop { order: 4; }
+
+/* The bar lies over what is typed. Where it stands taller than that, the conversation ends above it, not under it. */
+${S}:has(.cc-voice-scrim[data-voice-collapsed="true"]) .cc-composer-wrap {
+  display: flex; flex-direction: column; justify-content: flex-end; min-height: var(--cc-stage-voice-room, 0px);
+}
 
 /* Chat open: the transcript and composer become a drawer; the stage keeps the Orb, the newest cards, pins and canvas. */
 ${OPEN} .cc-onstage-chat-head {
@@ -269,6 +296,9 @@ ${OPEN} .cc-row[data-role="user"] .cc-bubble {
   border-radius: 18px 18px 6px 18px; background: var(--cc-stage-highlight); border: 1px solid var(--cc-border);
 }
 ${OPEN} .cc-composer-glow { display: none; }
+/* The drawer is narrow: the model notice stacks, as it does beside an open canvas, instead of a word per line. */
+${OPEN} .cc-setup-card { flex-wrap: wrap; }
+${OPEN} .cc-setup-card > .cc-setting-text { flex-basis: 100%; }
 ${OPEN} .cc-composer-shell { border-radius: 18px; }
 ${OPEN} .cc-composer {
   flex-wrap: wrap; row-gap: 4px; border-radius: 18px; padding: 8px 10px; background: var(--cc-stage-surface);
@@ -317,16 +347,28 @@ ${S} .cc-onstage-ref-mark {
   ${OPEN} .cc-composer-wrap { grid-row: 5; margin-top: 0; padding: 8px 12px 12px; }
   /* Above the stage's own column, which is empty while pins stand here but would still take their clicks. */
   ${OPEN} .cc-body > :is(.cc-pins, .cc-pin-expanded) { position: relative; z-index: 1; grid-column: 1; grid-row: 1 / -1; align-self: start; margin-top: 168px; }
-  ${OPEN}[data-canvas-open] .cc-body > :is(.cc-pins, .cc-pin-expanded) { margin-top: 0; }
+  /* An open view can be taller than the window, and the shell does not scroll: it scrolls in the room under the Orb. */
+  ${OPEN} .cc-body > .cc-pin-expanded { max-height: calc(100% - 168px - var(--cc-space-sm)); }
+  /* What still plays out of view is said, with its Stop, beside the drawer and above what the stage's column holds. */
+  ${OPEN} .cc-body { --cc-notice-inset-end: calc(408px + 32px); }
+  ${OPEN} .cc-body > .cc-pin-expanded:has([data-offscreen-playing]) { z-index: 3; }
+  /* The canvas takes the stage's column, so pins and an open view stand in the drawer with the conversation. */
+  ${OPEN}[data-canvas-open] .cc-body > :is(.cc-pins, .cc-pin-expanded) { grid-column: 2; margin-top: 0; visibility: visible; }
+  /* Each in a row of its own between the conversation and what is typed, where nothing is placed over the other. */
+  ${OPEN}[data-canvas-open] .cc-body > .cc-pin-expanded { grid-row: 3; max-height: 40dvh; padding-inline: var(--cc-space-md); }
+  ${OPEN}[data-canvas-open] .cc-body > .cc-pins { grid-row: 4; }
   /* The shelf shares its cell with an open view, whose close button is in the same line: only the pins take a press. */
   ${OPEN} .cc-body > .cc-pins { pointer-events: none; }
   ${OPEN} .cc-body > .cc-pins > * { pointer-events: auto; }
-  ${OPEN} .cc-body > .cc-canvas { grid-column: 1; grid-row: 1 / -1; inset: 0; border: 0; }
+  /* Both grid lines: a placed box with no end line reaches the window's edge, over the drawer and what it says. */
+  ${OPEN} .cc-body > .cc-canvas { grid-column: 1 / 2; grid-row: 1 / -1; inset: 0; border: 0; }
   ${OPEN}[data-canvas-open="beside"] .cc-body { padding-inline-end: 16px; }
   /* The voice bar stands where the drawer's composer is. */
   ${OPEN} .cc-voice-scrim[data-voice-collapsed="true"] { justify-content: flex-end; }
   ${OPEN} .cc-voice-scrim[data-voice-collapsed="true"] .cc-voice { width: 384px; margin: 0 28px 28px 0; gap: 6px; }
   ${OPEN} .cc-voice-scrim[data-voice-collapsed="true"] .cc-voice-status { max-width: 10ch; }
+  /* Above that bar the tray keeps to its width, so it never reaches past the window's edge. */
+  ${OPEN} .cc-voice-scrim[data-voice-collapsed="true"] .cc-orb-tray-wrap { max-width: 100%; }
 }
 .cc-onstage-headline-main, .cc-onstage-headline-detail {
   margin: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
@@ -336,18 +378,38 @@ ${S} .cc-onstage-ref-mark {
 @media (max-width: 899.98px) {
   ${OPEN} .cc-onstage-top { display: none; }
 }
-@media (max-width: 599px) {
-  ${S} .cc-onstage-model, ${S} .cc-onstage-chat kbd { display: none; }
-  /* The project's name is said, not drawn: the header has no room for it. */
-  ${S} .cc-onstage-project { margin-inline-start: 0; }
-  ${S} .cc-onstage-project-pill { width: 40px; min-height: 40px; justify-content: center; padding: 0; }
-  ${S} .cc-onstage-project-pill > :is(span, svg:last-child) { display: none; }
-  ${S} .cc-onstage-popover { position: fixed; top: 60px; left: 12px; }
-  /* The header has to hold five controls: the mark, the inbox and the chat say their names to assistive tech only. */
-  ${S} .cc-header > .cc-brand > span, ${S} .cc-header .cc-inbox-mark > span:not(.cc-dot) {
+/* The start screen's suggestions have to clear the command bar, so a phone or a short window spends nothing above the Orb. */
+@media (max-width: 599px), (max-height: 759px) {
+  ${CLOSED}[data-view="hero"] .cc-onstage-top { padding-top: 8px; }
+  ${CLOSED}[data-view="hero"] .cc-onstage-core { margin-top: 0; }
+  ${CLOSED}[data-view="hero"] .cc-onstage-status:empty { min-height: 0; }
+}
+/* Short of room beside the project's name: the chat gives up its chord, and the inbox keeps its dot and count. */
+@media (max-width: 799.98px) {
+  ${S} .cc-header-end { gap: var(--cc-space-sm); }
+  ${S} .cc-onstage-chat kbd { display: none; }
+  ${S} .cc-header .cc-inbox-mark > span:not(.cc-dot) {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
   }
-  ${S} .cc-header-end { gap: 6px; }
+}
+@media (max-width: 599px) {
+  ${S} .cc-onstage-model { display: none; }
+  /* The project's name is said, not drawn: the header has no room for it. */
+  ${S} .cc-onstage-project { margin-inline-start: 0; }
+  ${S} .cc-onstage-project-pill { width: 44px; min-height: 40px; justify-content: center; padding: 0; }
+  ${S} .cc-onstage-project-pill > :is(span, svg:last-child) { display: none; }
+  ${S} .cc-onstage-popover { position: fixed; top: 60px; left: 12px; }
+  /* The header is shorter of room still: the mark and the chat say their names to assistive tech only too. */
+  ${S} .cc-header > .cc-brand > span {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+  /* Every control keeps a finger's width. What does not fit beside the mark takes a line of its own. */
+  ${S} .cc-header { flex-wrap: wrap; justify-content: flex-start; gap: 4px 2px; padding-inline: 8px; }
+  ${S} .cc-header-end { flex-wrap: wrap; justify-content: flex-end; gap: 2px; }
+  ${S} .cc-header > .cc-brand, ${S} .cc-header-end > :is(button, [data-stage-slot] > button), ${S} .cc-onstage-project-pill {
+    flex: none; min-width: 44px; justify-content: center;
+  }
+  ${S} .cc-onstage-project { flex: none; }
   ${S} .cc-onstage-chat { width: 44px; justify-content: center; gap: 0; padding: 0; font-size: 0; }
   ${CLOSED} .cc-onstage-kbd, ${CLOSED} .cc-onstage-divider { display: none; }
   ${CLOSED} .cc-onstage-top { grid-template-columns: 0 minmax(0, 1fr) 0; }
@@ -362,6 +424,48 @@ ${S} .cc-onstage-ref-mark {
   ${VOICE_BAR} .cc-voice-status { max-width: 9ch; }
   ${VOICE_BAR} .cc-voice-action-icon, ${VOICE_BAR} [data-voice-mute] .cc-voice-action-icon { width: 36px; height: 36px; }
   ${VOICE_BAR} .cc-onstage-stop { width: 40px; padding: 0; gap: 0; font-size: 0; }
+}
+/*
+ * A card that waits for the person has the room: the conversation takes what it needs, and the Orb keeps what is left,
+ * or steps aside where that would not hold it. A short window never squeezes the card to a line under it.
+ */
+${HELD}[data-stage-chat="closed"] .cc-body > .cc-onstage-top {
+  display: block; flex: 1 1 0; min-height: 0; overflow: hidden; margin: 0; padding: 0; container: cc-stage-hero / size;
+}
+${HELD}[data-stage-chat="closed"][data-canvas-open] .cc-body > .cc-onstage-top { display: none; }
+${HELD}[data-stage-chat="closed"] .cc-body > .cc-scroll { flex: 0 1 auto; min-height: 0; margin-top: 0; }
+${HELD}[data-stage-chat="closed"] .cc-body > .cc-pin-expanded { flex: 0 1 auto; min-height: 0; overflow: auto; }
+@container cc-stage-hero (max-height: 279px) {
+  ${HELD} .cc-onstage-core { display: none; }
+}
+/*
+ * On a short window there is no room for an open view or pinned widgets beside it: they wait, still open, until the card
+ * is answered. The open chat gives up its heading's second line and puts what is typed beside its controls.
+ */
+@media (max-height: 599.98px) {
+  ${HELD}[data-stage-chat="closed"] .cc-body > :is(.cc-pins, .cc-pin-expanded) { display: none; }
+  ${HELD}[data-stage-chat="open"] .cc-onstage-chat-head { padding-block: 4px; }
+  ${HELD}[data-stage-chat="open"] .cc-onstage-chat-head p { display: none; }
+  ${HELD}[data-stage-chat="open"] .cc-composer-wrap { padding-block: 4px; }
+  ${HELD}[data-stage-chat="open"] .cc-composer { flex-wrap: nowrap; padding-block: 4px; }
+  ${HELD}[data-stage-chat="open"] .cc-composer-field { order: 0; flex-basis: auto; }
+}
+/*
+ * A phone on its side with its keyboard up has barely the header and one line. The closed stage keeps the command bar
+ * and gives the Orb's room away; the open chat gives its heading away, which the header's Chat button already says and
+ * closes, and puts what is typed beside its controls.
+ */
+@media (max-height: 299.98px) {
+  ${CLOSED} .cc-body > .cc-onstage-top { display: none; }
+  ${CLOSED} .cc-composer-wrap { padding-block: 4px; }
+  ${OPEN} .cc-onstage-chat-head { display: none; }
+  ${OPEN} .cc-composer-wrap { padding-block: 4px; }
+  ${OPEN} .cc-composer { flex-wrap: nowrap; padding-block: 4px; }
+  ${OPEN} .cc-composer-field { order: 0; flex-basis: auto; }
+}
+/* A chord is only said to a keyboard that has room for it. */
+@media (max-width: 899.98px), (hover: none) and (pointer: coarse) {
+  ${S} .cc-onstage-model kbd { display: none; }
 }
 @media (pointer: coarse) {
   ${S} .cc-onstage-details { min-height: 44px; }

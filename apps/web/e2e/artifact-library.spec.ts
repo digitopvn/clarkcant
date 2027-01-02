@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { test } from "./layout-journeys.ts";
 
 import { surveyMiniApp } from "../../../apps/runtime/src/test-support/survey-mini-app.ts";
 import { closePageAfterEach } from "./close-page.ts";

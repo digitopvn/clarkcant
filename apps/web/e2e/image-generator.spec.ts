@@ -4,7 +4,8 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import { expect, test, type APIRequestContext, type FrameLocator, type Page } from "@playwright/test";
+import { expect, type APIRequestContext, type FrameLocator, type Page } from "@playwright/test";
+import { test } from "./layout-journeys.ts";
 
 import { renderImage } from "../../../examples/reference-apps/image-generator/service/png.mjs";
 import { type FakeProvider, startFakeProvider } from "../../../examples/reference-apps/image-generator/test/fake-provider.ts";
@@ -677,7 +678,12 @@ test("with a policy that asks before external writes, a press waits for the pers
     await page.locator("[data-close-live]").first().click();
     const card = page.locator('[data-host-card="approval"][data-decision="pending"]').last();
     await expect(card).toBeVisible({ timeout: 30_000 });
-    await expect(card.locator("[data-approve]")).toBeEnabled();
+    // The transcript may be scrolled elsewhere, and a card answers only once it has been on screen to be read. The
+    // card can be drawn again while it is being brought there, so both are tried together.
+    await expect(async () => {
+      await card.scrollIntoViewIfNeeded({ timeout: 2_000 });
+      await expect(card.locator("[data-approve]")).toBeEnabled({ timeout: 2_000 });
+    }).toPass({ timeout: 30_000 });
     // The card stands where the widget was, and a button that moved that instant ignores the press: press until it takes.
     await expect(async () => {
       const approve = card.locator("[data-approve]");

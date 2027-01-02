@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { test } from "../layout-journeys.ts";
 
 import { readNode } from "../../../../tools/evidence/ledger-audit.ts";
 import { startOwnNode } from "../own-node.ts";
@@ -45,7 +46,8 @@ test("a new profile reaches its first real answer, timed apart from the sample",
 
         if (sampleFirst) {
           await page.locator("[data-suggestion]").first().click();
-          await expect(settled(page).locator("[data-freshness='sample']").first()).toBeVisible();
+          // The stage draws the finished reply's card beside the Orb rather than inside its row.
+          await expect(settled(page).locator("[data-freshness='sample']").or(page.locator(".cc-onstage-result [data-freshness='sample']")).first()).toBeVisible();
           timings.push({ name: "page load to the sample, which is not an answer", ms: since() });
           // The sample stands in the conversation as a finished reply, and is still not what is being waited for.
           await expect(settled(page)).not.toHaveCount(0);

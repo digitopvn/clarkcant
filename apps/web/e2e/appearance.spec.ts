@@ -1,7 +1,8 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { STAGE_RUN, test } from "./layout-journeys.ts";
 
 import { SETTINGS_TABS } from "@clarkcant/contracts";
 
@@ -220,64 +221,82 @@ test("on a phone Settings takes the whole screen instead of cutting through the 
   const done = await dialog.locator(".cc-modal-done").boundingBox();
   expect(done!.y + done!.height).toBeLessThanOrEqual(812);
 });
-test("the start screen is one composition: everything above the composer, and the composer right under it", async ({ page }) => {
-  for (const [width, height] of [[1280, 720], [1280, 820], [768, 1024], [375, 812]] as const) {
-    await page.setViewportSize({ width, height });
-    await openApp(page);
-    // This node has no model, so the setup card is the extra block the start screen has to make room for.
-    await expect(page.locator("[data-needs-model='true']")).toBeVisible();
-    const [lastBottom, scrollBottom, composerTop] = await page.evaluate(() => {
-      const empty = document.querySelector(".cc-empty");
-      const scroll = document.querySelector(".cc-scroll");
-      const composer = document.querySelector(".cc-composer-wrap");
-      return [
-        empty?.lastElementChild?.getBoundingClientRect().bottom ?? Infinity,
-        scroll?.getBoundingClientRect().bottom ?? 0,
-        composer?.getBoundingClientRect().top ?? Infinity,
-      ];
-    });
-    expect(lastBottom).toBeLessThanOrEqual(scrollBottom);
-    // Under the chips, not at the foot of a tall window with a screen of nothing between them.
-    expect(composerTop - lastBottom).toBeLessThan(64);
-  }
-});
-test("on a phone the start screen's suggestions take two even rows and the orb fits the page", async ({ page }) => {
-  for (const model of [false, true]) {
-    // Both start screens: with the setup card, and with a model, when nothing hedges about a missing one.
-    await page.route("**/readiness", (route) => route.fulfill({ json: { model, credentials: [] } }));
-    // The written chips, not what the node offers: an earlier spec's session would otherwise come back as a resume chip.
-    await page.route("**/suggestions?language=*", (route) => route.fulfill({ json: { items: [] } }));
-    await page.setViewportSize({ width: 375, height: 812 });
-    await openApp(page);
-    await expect(page.locator("[data-needs-model='true']")).toHaveCount(model ? 0 : 1);
-    await expect(page.locator("[data-suggestion-static='true'] > .cc-chip")).toHaveCount(4);
-    // Measured once the chips have finished arriving: each one rises into place on its own delay.
-    await page.waitForFunction(() =>
-      [...document.querySelectorAll("[data-suggestion-static='true'] > .cc-chip")].every((chip) =>
-        chip.getAnimations().every((animation) => animation.playState === "finished"),
-      ),
-    );
-    const layout = await page.evaluate(() => {
-      const chips = [...document.querySelectorAll("[data-suggestion-static='true'] > .cc-chip")].map((chip) => chip.getBoundingClientRect());
-      const scroll = document.querySelector(".cc-scroll") as HTMLElement;
-      return {
-        tops: [...new Set(chips.map((box) => Math.round(box.top)))].length,
-        widths: [...new Set(chips.map((box) => Math.round(box.width)))].length,
-        tallest: Math.max(...chips.map((box) => box.height)),
-        orb: document.querySelector(".cc-hero-orb")?.getBoundingClientRect().width ?? Infinity,
-        spills: scroll.scrollHeight - scroll.clientHeight,
-      };
-    });
-    expect(layout.tops).toBe(2);
-    expect(layout.widths).toBe(1);
-    // One line of label and one of note: a third line means the pill's ends squeezed the words.
-    expect(layout.tallest).toBeLessThan(64);
-    expect(layout.orb).toBeLessThanOrEqual(375 - 32);
-    expect(layout.spills).toBeLessThanOrEqual(1);
-    await expect(page.locator(".cc-empty > p.cc-freshness")).toHaveCount(0);
-    await page.unroute("**/readiness");
-    await page.unroute("**/suggestions?language=*");
-  }
+// The start screen of the stage is the stage itself, so the chat drawer stays shut for it.
+test.describe("the start screen", () => {
+  test.use({ stageChat: "closed" });
+
+  test("the start screen is one composition: everything above the composer, and the composer right under it", async ({ page }) => {
+    for (const [width, height] of [[1280, 720], [1280, 820], [768, 1024], [375, 812]] as const) {
+      await page.setViewportSize({ width, height });
+      await openApp(page);
+      // This node has no model, so the setup card is the extra block the start screen has to make room for.
+      await expect(page.locator("[data-needs-model='true']")).toBeVisible();
+      const box = await page.evaluate(() => {
+        const empty = document.querySelector(".cc-empty");
+        const scroll = document.querySelector(".cc-scroll");
+        const composer = document.querySelector(".cc-composer-wrap")?.getBoundingClientRect();
+        const words = [...(empty?.children ?? [])].map((child) => child.getBoundingClientRect()).find((rect) => rect.height > 0);
+        return {
+          orbBottom: document.querySelector(".cc-onstage-orb")?.getBoundingClientRect().bottom ?? Infinity,
+          firstTop: words?.top ?? 0,
+          lastBottom: empty?.lastElementChild?.getBoundingClientRect().bottom ?? Infinity,
+          scrollBottom: scroll?.getBoundingClientRect().bottom ?? 0,
+          composerTop: composer?.top ?? Infinity,
+          composerBottom: composer?.bottom ?? 0,
+        };
+      });
+      expect(box.lastBottom).toBeLessThanOrEqual(box.scrollBottom);
+      if (STAGE_RUN) {
+        // The stage stands its command bar at the foot of the window, with the Orb over the words.
+        expect(box.composerBottom).toBeGreaterThan(height - 24);
+        expect(box.composerBottom).toBeLessThanOrEqual(height);
+        expect(box.lastBottom).toBeLessThanOrEqual(box.composerTop);
+        expect(box.orbBottom).toBeLessThanOrEqual(box.firstTop);
+      } else {
+        // Under the chips, not at the foot of a tall window with a screen of nothing between them.
+        expect(box.composerTop - box.lastBottom).toBeLessThan(64);
+      }
+    }
+  });
+  test("on a phone the start screen's suggestions take two even rows and the orb fits the page", async ({ page }) => {
+    for (const model of [false, true]) {
+      // Both start screens: with the setup card, and with a model, when nothing hedges about a missing one.
+      await page.route("**/readiness", (route) => route.fulfill({ json: { model, credentials: [] } }));
+      // The written chips, not what the node offers: an earlier spec's session would otherwise come back as a resume chip.
+      await page.route("**/suggestions?language=*", (route) => route.fulfill({ json: { items: [] } }));
+      await page.setViewportSize({ width: 375, height: 812 });
+      await openApp(page);
+      await expect(page.locator("[data-needs-model='true']")).toHaveCount(model ? 0 : 1);
+      await expect(page.locator("[data-suggestion-static='true'] > .cc-chip")).toHaveCount(4);
+      // Measured once the chips have finished arriving: each one rises into place on its own delay.
+      await page.waitForFunction(() =>
+        [...document.querySelectorAll("[data-suggestion-static='true'] > .cc-chip")].every((chip) =>
+          chip.getAnimations().every((animation) => animation.playState === "finished"),
+        ),
+      );
+      const layout = await page.evaluate((orbAnchor) => {
+        const chips = [...document.querySelectorAll("[data-suggestion-static='true'] > .cc-chip")].map((chip) => chip.getBoundingClientRect());
+        const scroll = document.querySelector(".cc-scroll") as HTMLElement;
+        return {
+          tops: [...new Set(chips.map((box) => Math.round(box.top)))].length,
+          widths: [...new Set(chips.map((box) => Math.round(box.width)))].length,
+          tallest: Math.max(...chips.map((box) => box.height)),
+          orb: document.querySelector(orbAnchor)?.getBoundingClientRect().width ?? Infinity,
+          spills: scroll.scrollHeight - scroll.clientHeight,
+        };
+      }, STAGE_RUN ? ".cc-onstage-orb" : ".cc-hero-orb");
+      expect(layout.tops).toBe(2);
+      expect(layout.widths).toBe(1);
+      // One line of label and one of note: a third line means the pill's ends squeezed the words.
+      expect(layout.tallest).toBeLessThan(64);
+      expect(layout.orb).toBeGreaterThan(0);
+      expect(layout.orb).toBeLessThanOrEqual(375 - 32);
+      expect(layout.spills).toBeLessThanOrEqual(1);
+      await expect(page.locator(".cc-empty > p.cc-freshness")).toHaveCount(0);
+      await page.unroute("**/readiness");
+      await page.unroute("**/suggestions?language=*");
+    }
+  });
 });
 test("on a narrow window the transcript starts at the composer's edge, not a gutter inside it", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
@@ -292,34 +311,42 @@ test("on a narrow window the transcript starts at the composer's edge, not a gut
   // are the composer's ring and the row's arrival, not a gutter.
   expect(Math.abs((row?.x ?? 0) - (composer?.x ?? 100))).toBeLessThanOrEqual(4);
 });
-test("the orb is centred on the screen it is drawn over", async ({ page }) => {
-  // This is a measurement, not a style assertion: the orb's position is computed from the box it
-  // belongs to, and the canvas inside that box is larger than it, so "the rule is present" would not
-  // have caught the canvas overflowing to the right and drawing the ball 24 pixels off centre.
-  await openApp(page);
-  await page.waitForSelector(".cc-stage-orb canvas");
+test.describe("the start screen's orb", () => {
+  test.use({ stageChat: "closed" });
 
-  // Polled rather than read once: the placement is re-measured while the layout settles over the first
-  // second, so the question this asserts is whether the orb ends up centred, not whether it was centred
-  // in the frame the canvas first appeared in.
-  await expect
-    .poll(
-      async () => {
-        const boxes = await page.evaluate(() => {
-          const centreOf = (selector: string): { x: number; middle: number } | null => {
-            const node = document.querySelector(selector);
-            if (node === null) return null;
-            const rect = node.getBoundingClientRect();
-            return { x: rect.left + rect.width / 2, middle: rect.top + rect.height / 2 };
-          };
-          return { anchor: centreOf(".cc-hero-orb"), canvas: centreOf(".cc-stage-orb canvas") };
-        });
-        if (boxes.anchor === null || boxes.canvas === null) return Number.POSITIVE_INFINITY;
-        return Math.max(Math.abs(boxes.canvas.x - boxes.anchor.x), Math.abs(boxes.canvas.middle - boxes.anchor.middle));
-      },
-      { message: "the drawn canvas should come to rest on the space reserved for it", timeout: 10_000 },
-    )
-    .toBeLessThanOrEqual(1);
+  test("the orb is centred on the screen it is drawn over", async ({ page }) => {
+    // This is a measurement, not a style assertion: the orb's position is computed from the box it
+    // belongs to, and the canvas inside that box is larger than it, so "the rule is present" would not
+    // have caught the canvas overflowing to the right and drawing the ball 24 pixels off centre.
+    // Each layout draws the Orb its own way: the box it belongs to, and the canvas inside that box.
+    const [anchorSelector, canvasSelector] = STAGE_RUN ? [".cc-onstage-orb", ".cc-onstage-orb canvas"] : [".cc-hero-orb", ".cc-stage-orb canvas"];
+    await openApp(page);
+    await page.waitForSelector(canvasSelector);
+
+    // Polled rather than read once: the placement is re-measured while the layout settles over the first
+    // second, so the question this asserts is whether the orb ends up centred, not whether it was centred
+    // in the frame the canvas first appeared in.
+    await expect
+      .poll(
+        async () => {
+          const boxes = await page.evaluate(([anchor, canvas]) => {
+            const centreOf = (selector: string): { x: number; middle: number } | null => {
+              const node = document.querySelector(selector);
+              if (node === null) return null;
+              const rect = node.getBoundingClientRect();
+              return { x: rect.left + rect.width / 2, middle: rect.top + rect.height / 2 };
+            };
+            return { anchor: centreOf(anchor), canvas: centreOf(canvas), middle: window.innerWidth / 2 };
+          }, [anchorSelector, canvasSelector] as const);
+          if (boxes.anchor === null || boxes.canvas === null) return Number.POSITIVE_INFINITY;
+          // The stage's Orb is also the centre of the window.
+          const offCentre = STAGE_RUN ? Math.abs(boxes.anchor.x - boxes.middle) : 0;
+          return Math.max(offCentre, Math.abs(boxes.canvas.x - boxes.anchor.x), Math.abs(boxes.canvas.middle - boxes.anchor.middle));
+        },
+        { message: "the drawn canvas should come to rest on the space reserved for it", timeout: 10_000 },
+      )
+      .toBeLessThanOrEqual(1);
+  });
 });
 
 test("the header is a gradient rather than a bar above the page", async ({ page }) => {

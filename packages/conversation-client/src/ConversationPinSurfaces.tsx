@@ -154,7 +154,12 @@ export function ConversationPinSurfaces({
                     liveTrigger.current = null;
                     // The pin's own Expand button is where the view went, so focus goes there when nothing opened it.
                     const shelf = document.querySelector<HTMLElement>(`[data-expand-pin="${CSS.escape(pin.pinId)}"]`);
+                    // The stage moves a card while the view is open, which draws its button anew.
+                    const redrawn = trigger?.dataset.openLive === undefined
+                      ? null
+                      : document.querySelector<HTMLElement>(`[data-open-live="${CSS.escape(trigger.dataset.openLive)}"]`);
                     if (trigger !== null && trigger.isConnected) trigger.focus();
+                    else if (redrawn !== null) redrawn.focus();
                     else if (shelf !== null) shelf.focus();
                     else scroller.current?.focus();
                   }));

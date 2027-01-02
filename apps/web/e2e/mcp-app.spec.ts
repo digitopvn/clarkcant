@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { expect, test, type FrameLocator, type Locator, type Page } from "@playwright/test";
+import { expect, type FrameLocator, type Locator, type Page } from "@playwright/test";
+import { STAGE_RUN, test } from "./layout-journeys.ts";
 
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 import { box, middle, pressRepeatedly, send, settled, visible } from "./canvas-bench.ts";
@@ -207,8 +208,10 @@ test("one press in an MCP app lets one write run without asking, and a press on 
   await expect(card).toHaveCount(2);
 });
 
+// The middle width is one where the stage's drawer is the whole screen, so the app's size moves what stands under it.
 for (const [width, height] of [
   [1440, 900],
+  [860, 900],
   [390, 844],
 ] as const) {
   test(`at ${String(width)}px, clicks on one spot in an MCP app do not approve the card its shrinking brings there`, async ({ page }) => {
@@ -242,6 +245,25 @@ for (const [width, height] of [
     await tall();
     await send(page, "chạy lệnh thử");
     await expect(approve).toBeVisible({ timeout: 20_000 });
+
+    if (STAGE_RUN && width >= 900) {
+      // The stage's drawer keeps the conversation beside the app, each in a column of its own, so the app's size moves
+      // nothing the host draws there: a press on one spot in the app, which gives up its height, brings no card to it.
+      const where = await visible(frame);
+      const inApp = middle(where);
+      await resize(80, "on-press");
+      await pressRepeatedly(page, inApp, 30);
+      await expect.poll(async () => (await box(frame)).height, "a press reached the app, which gave up its height").toBeLessThan(100);
+      const at = middle(await settled(approve));
+      expect(at.x < where.x || at.x > where.x + where.width, "the button stays out of the app's column").toBe(true);
+      await expect(card).toHaveAttribute("data-decision", "pending");
+      await expect(card.locator("[data-approval-decision]")).toHaveCount(0);
+      await expect(receipt).toHaveCount(0);
+      await page.waitForTimeout(3_400);
+      await page.mouse.click(at.x, at.y);
+      await expect(receipt).toBeVisible({ timeout: 30_000 });
+      return;
+    }
 
     // The app looks once at where the waiting card comes to when it gives up its height, then takes the height back.
     await resize(80, "now");

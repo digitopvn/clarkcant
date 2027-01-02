@@ -1,7 +1,8 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, type APIRequestContext, type Page } from "@playwright/test";
+import { test } from "./layout-journeys.ts";
 import { closePageAfterEach } from "./close-page.ts";
 
 closePageAfterEach();
@@ -177,7 +178,8 @@ test("the agent returns to the conversation from Settings without leaving it, un
   // Both calls answered done, each only after the page said so, in the order they were asked, in one reply said once.
   const reply = page.locator('[data-role="assistant"]').last();
   await expect(reply).toContainText(new RegExp(`${DONE}: .*Cài đặt.*${DONE}: .*cuộc trò chuyện`, "su"), { timeout: 20_000 });
-  await expect(page.getByText(DONE)).toHaveCount(1);
+  // Counted in the transcript: with chat open the stage also repeats the latest reply under the Orb.
+  await expect(page.locator(".cc-timeline").getByText(DONE)).toHaveCount(1);
 
   expect(await page.evaluate(() => (window as unknown as { sawSettings?: boolean }).sawSettings)).toBe(true);
   // Settings closed, and the conversation is the same one: both messages still there, no start screen.

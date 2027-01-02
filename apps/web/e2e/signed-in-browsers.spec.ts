@@ -2,7 +2,8 @@ import { mkdirSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import { type Browser, type BrowserContext, type Page, expect, test } from "@playwright/test";
+import { type Browser, type BrowserContext, type Page, expect } from "@playwright/test";
+import { test } from "./layout-journeys.ts";
 
 import { readHomeAddress } from "../../desktop/src/other-homes.mjs";
 import { gateVoice, openOrb, rows, said } from "./orb-harness.ts";

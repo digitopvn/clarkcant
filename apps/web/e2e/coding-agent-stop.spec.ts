@@ -1,4 +1,5 @@
-import { expect, test, type Browser } from "@playwright/test";
+import { expect, type Browser } from "@playwright/test";
+import { test } from "./layout-journeys.ts";
 
 import { answerAloud, expectAsked, optionOf, question, reachByKeyboard } from "./journeys/question-ways.ts";
 import { composer, openBench, type ReleaseBench, type Way } from "./journeys/release-bench.ts";

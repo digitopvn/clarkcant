@@ -9,7 +9,14 @@ const VIEW = "[data-surface-composition]";
  */
 export function watchWorkingView(root: Pick<Document, "addEventListener" | "removeEventListener" | "querySelectorAll">) {
   let touched: { view: HTMLElement; newest: string | undefined } | undefined;
-  const newest = (): string | undefined => [...root.querySelectorAll<HTMLElement>(".cc-timeline [data-widget-instance]")].at(-1)?.dataset.widgetInstance;
+  const drawn = (selector: string): HTMLElement[] => [...root.querySelectorAll<HTMLElement>(selector)];
+  const newest = (): string | undefined => {
+    // The stage takes the latest results out of the conversation into its columns, where each card's `order` says when
+    // it was made.
+    const lifted = drawn(".cc-onstage-result").sort((one, other) => Number(one.style.order) - Number(other.style.order));
+    const onStage = lifted.flatMap((card) => [...card.querySelectorAll<HTMLElement>("[data-widget-instance]")]).at(-1);
+    return (onStage ?? drawn(".cc-timeline [data-widget-instance]").at(-1))?.dataset.widgetInstance;
+  };
   const touch = (event: Event): void => {
     const target = event.target as Partial<Element> | null;
     if (typeof target?.closest !== "function") return;

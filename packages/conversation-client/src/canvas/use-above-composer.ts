@@ -12,7 +12,12 @@ export function useAboveComposer(root: RefObject<HTMLElement | null>, beside: bo
     }
     const measure = (): void => {
       const below = [...body.children].filter((element) => element.matches(".cc-composer-wrap, .cc-desk, .cc-local-photos"));
-      const tops = below.map((element) => element.getBoundingClientRect()).filter((box) => box.height > 0).map((box) => box.top);
+      // Only what is under the canvas: on the stage the composer stands in the chat drawer beside it.
+      const across = frame.getBoundingClientRect();
+      const tops = below
+        .map((element) => element.getBoundingClientRect())
+        .filter((box) => box.height > 0 && box.left < across.right && box.right > across.left)
+        .map((box) => box.top);
       const bottom = body.getBoundingClientRect().bottom;
       frame.style.bottom = `${String(Math.max(0, bottom - Math.min(bottom, ...tops)))}px`;
     };

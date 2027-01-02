@@ -1,6 +1,7 @@
 import { readFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
+import { test } from "./layout-journeys.ts";
 
 const port = process.env.CC_E2E_NODE_PORT;
 if (port === undefined) throw new Error("CC_E2E_NODE_PORT is required");

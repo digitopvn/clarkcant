@@ -65,3 +65,21 @@ thiết bị thật và các máy độc lập khỏi bằng chứng mô phỏng
 tương tác thời gian thực và #772/#778 phụ trách độ tin cậy của các điều khiển. #796 quản lý
 bằng chứng phát hành, gồm khả năng tự hoàn thành của cả hai nhóm và khôi phục khi
 tắt giao diện làm việc mới.
+
+## Phụ lục: bố cục sân khấu là mặc định ([#1135](https://github.com/digitopvn/clarkcant/issues/1135))
+
+Bố cục sân khấu ([#1121](https://github.com/digitopvn/clarkcant/issues/1121)) đưa quyết định này lên màn hình: Orb ở
+giữa, kết quả ở hai bên, và chat là ngăn kéo chứa đúng lịch sử và composer đó. Khi còn thiếu phần, nó phải tự chọn
+mới bật. Nay nó là mặc định, nên hệ quả ở trên về việc không tự động chuyển người dùng sang giao diện mới không còn
+áp dụng cho bố cục này: bản cài chưa ai chọn bố cục sẽ vẽ sân khấu sau khi cập nhật. [DESIGN.vi.md](../../DESIGN.vi.md)
+§6.1 mô tả cách nó hoạt động.
+
+- Bố cục cổ điển vẫn là lựa chọn được hỗ trợ trong Cài đặt → Trải nghiệm, bằng một câu nói hoặc gõ, bằng `/layout`,
+  hoặc do agent đổi. Lựa chọn đã lưu được giữ nguyên. Đây là đường quay về mà hệ quả ở trên yêu cầu kiểm thử.
+- Đây là một bố cục, không phải ứng dụng thứ hai. Lịch sử, bản nháp, mục ghim, quyền, việc đang chạy, định dạng widget
+  và các hành động có kiểu đều như nhau ở cả hai, và đổi bố cục không chạy lại gì hay cấp thêm quyền nào.
+- Hành trình kiểm tra hành vi phải đúng ở cả hai bố cục. Mặc định bộ kiểm thử trình duyệt chạy chúng trên sân khấu, còn
+  `CC_E2E_LAYOUT=classic` chạy đúng các hành trình đó trên bố cục cổ điển (CI chạy lượt này cho thay đổi đang đi vào `main`); các hành trình `stage-*.spec.ts` kiểm tra sân
+  khấu khi chat đóng.
+- Việc đổi mặc định không thêm bằng chứng nào về giọng nói thật, thiết bị thật hay các máy độc lập. Các tiêu chí
+  nghiệm thu ở trên vẫn còn hiệu lực cho những phần đó.

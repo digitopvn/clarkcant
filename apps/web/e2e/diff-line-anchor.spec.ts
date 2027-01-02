@@ -1,7 +1,8 @@
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { test } from "./layout-journeys.ts";
 
 import { composer, openBench } from "./journeys/release-bench.ts";
 
@@ -12,6 +13,8 @@ import { composer, openBench } from "./journeys/release-bench.ts";
  * recogniser and the model are stand-ins; the model quotes the line its turn was given.
  */
 test.describe.configure({ timeout: 180_000 });
+// A journey about the stage with its chat closed.
+test.use({ stageChat: "closed" });
 test.skip(process.platform === "win32", "the stand-in coding agents are shell scripts, which Windows does not start");
 
 const EVIDENCE = join(process.cwd(), "plans", "reports", "evidence");

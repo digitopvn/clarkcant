@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { createServer, type Server } from "node:https";
 import { join } from "node:path";
 
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
+import { test } from "./layout-journeys.ts";
 
 import { toneWav } from "../../../apps/runtime/src/test-support/media-fixtures.ts";
 import { NEAR_VIEWPORT_MARGIN } from "../../../packages/conversation-client/src/near-viewport.ts";

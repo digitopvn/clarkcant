@@ -59,9 +59,9 @@ async function say(page: Page, text: string, reply?: string): Promise<void> {
 
 const cards = (page: Page) => page.locator("[data-stage-result]");
 
-// The node is shared with every other journey, which expects the classic layout.
+// The node is shared with every other journey, which runs on the default layout.
 test.afterEach(async ({ request }) => {
-  await chooseLayout(request, "classic");
+  await chooseLayout(request, "stage");
 });
 
 test("a follow-up keeps the newest result usable until a later turn makes something new", async ({ page, request }) => {

@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, type APIRequestContext, type Page } from "@playwright/test";
+import { placedCard, test } from "./layout-journeys.ts";
 
 /**
  * The summonable work controls in both languages at a desktop, a tablet and a phone width.
@@ -85,9 +86,14 @@ for (const locale of ["vi", "en"] as const) {
       await expect(page.locator("[data-composer]")).toBeVisible();
 
       for (const command of ["processes", "automations", "projects", "policy"] as const) {
+        // The card this command just placed: the stage lifts it out of its reply, where earlier ones may stay.
+        const cards = page.locator(`[data-command="${command}"]`);
+        await expect(page.locator("[data-composer]")).toBeEnabled();
+        const before = await cards.count();
         await send(page, `/${command}`);
-        const card = page.locator(`.cc-row[data-role="assistant"] [data-command="${command}"]`).last();
-        await expect(card).toBeVisible({ timeout: 20_000 });
+        await expect(cards).toHaveCount(before + 1, { timeout: 20_000 });
+        const card = await placedCard(page, `[data-command="${command}"]`, before);
+        await expect(card).toBeVisible();
         await expect(card).toContainText(words[command]);
         await expectNoSidewaysScroll(page);
       }

@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
+import { replyCards, test } from "./layout-journeys.ts";
 import { compileAppearance } from "@clarkcant/design-tokens";
 import type { DetachedBridge, ImageView } from "@clarkcant/conversation-client";
 import { closePageAfterEach } from "./close-page.ts";
@@ -643,6 +644,8 @@ test("a detached survey reads imported photos and reconciles refused and unconfi
   await openConversationWithDetachBridge(page);
   const headers = { authorization: `Bearer ${token()}` };
   const surveys = page.locator("[data-widget-instance][data-snapshot]").filter({ has: page.locator("[data-layout-root] [data-map-viewport]") });
+  // The newest one. Not by page order: the stage lifts the current turn's card ahead of the transcript.
+  const latest = replyCards(page, "[data-widget-instance][data-snapshot]").filter({ has: page.locator("[data-layout-root] [data-map-viewport]") }).last();
   const before = await surveys.count();
   await say(page, "bố cục bản đồ");
   await expect(surveys).toHaveCount(before + 1, { timeout: 30_000 });
@@ -653,8 +656,8 @@ test("a detached survey reads imported photos and reconciles refused and unconfi
   for (const [key, altText] of [["hanoi", "Hà Nội gần"], ["danang", "Đà Nẵng gần"], ["hanoi", "Hà Nội xa"]] as const) {
     let image = images.find((entry) => entry.alt === altText);
     if (!image) {
-      await surveys.last().locator(`[data-map-select='${key}']`).click();
-      const viewport = surveys.last().locator("[data-map-viewport]");
+      await latest.locator(`[data-map-select='${key}']`).click();
+      const viewport = latest.locator("[data-map-viewport]");
       if (altText === "Hà Nội xa") await viewport.press("-");
       const uploaded = await request.post(`${GATEWAY}/images`, {
         headers, data: { altText, mimeType: "image/png", dataBase64: (await viewport.screenshot()).toString("base64") },
@@ -667,7 +670,7 @@ test("a detached survey reads imported photos and reconciles refused and unconfi
   }
   await say(page, "bố cục bản đồ nhiều ảnh");
   await expect(surveys).toHaveCount(before + 2, { timeout: 30_000 });
-  const instanceRef = await surveys.last().locator("[data-open-live]").getAttribute("data-open-live");
+  const instanceRef = await latest.locator("[data-open-live]").getAttribute("data-open-live");
   const conversation = await page.evaluate(() => sessionStorage.getItem("cc_conversation"));
   if (!instanceRef || !conversation) throw new Error("the survey has no live instance");
   const widget = `${GATEWAY}/conversations/${conversation}/widgets/${instanceRef}`;

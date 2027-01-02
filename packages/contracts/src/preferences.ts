@@ -710,7 +710,7 @@ export const PREFERENCE_REGISTRY = {
     key: "experience.shell",
     scope: "global",
     applies: "immediate",
-    default: "classic",
+    default: "stage",
     schema: shellNameSchema,
   },
   "experience.density": {

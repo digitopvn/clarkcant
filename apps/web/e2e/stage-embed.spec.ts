@@ -46,7 +46,7 @@ async function say(page: Page, text: string): Promise<void> {
 test.use({ bypassCSP: true });
 
 test.afterEach(async ({ request }) => {
-  await chooseLayout(request, "classic");
+  await chooseLayout(request, "stage");
 });
 
 /*

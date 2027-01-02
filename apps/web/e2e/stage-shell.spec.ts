@@ -51,12 +51,13 @@ async function say(page: Page, text: string): Promise<void> {
 
 const shell = (page: Page) => page.locator(".cc-shell");
 
-// The node is shared with every other journey, which expects the classic layout.
+// The node is shared with every other journey, which runs on the default layout.
 test.afterEach(async ({ request }) => {
-  await chooseLayout(request, "classic");
+  await chooseLayout(request, "stage");
 });
 
-test("a slash command picks the stage, and a typed request completes with the chat closed", async ({ page }) => {
+test("a slash command picks the stage, and a typed request completes with the chat closed", async ({ page, request }) => {
+  await chooseLayout(request, "classic");
   await openApp(page);
   await say(page, "/layout stage");
   await expect(shell(page)).toHaveAttribute("data-experience", "stage", { timeout: 15_000 });
@@ -160,6 +161,7 @@ test("going back to classic from Settings keeps the history and the draft", asyn
 });
 
 test("a spoken command picks the stage", async ({ page, request }) => {
+  await chooseLayout(request, "classic");
   await openApp(page);
   await say(page, MESSAGE);
   await expect(page.locator('[data-role="assistant"]').last()).toContainText(FIXTURE_REPLY, { timeout: 20_000 });
@@ -207,6 +209,44 @@ test("on a wide window a result is a card beside the Orb, and the open chat poin
   await page.setViewportSize({ width: 1000, height: 800 });
   await expect(card).toHaveCount(0);
   await expect(inTranscript).toBeVisible();
+});
+
+test("a later turn moves a clicked card back to the chat, but not one the keyboard is in", async ({ page, request }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await chooseLayout(request, "stage");
+  await openApp(page);
+  const card = page.locator("[data-stage-result]").filter({ hasText: REPORT_TITLE });
+  const laterCard = page.locator("[data-stage-result][data-result-type='code-diff-card']");
+  /** A turn with a card of its own, sent from elsewhere so that the keyboard and the pointer stay where they are. */
+  const turnArrives = async (): Promise<void> => {
+    await expect(page.locator("[data-stage-stop]")).toBeDisabled({ timeout: 20_000 });
+    const conversation = await page.evaluate(() => window.sessionStorage.getItem("cc_conversation"));
+    const sent = await request.post(`${GATEWAY}/conversations/${conversation ?? ""}/messages`, {
+      headers: { authorization: `Bearer ${token()}` },
+      data: { text: "xem diff" },
+    });
+    expect(sent.ok()).toBe(true);
+    await expect(laterCard).toHaveCount(1, { timeout: 20_000 });
+  };
+
+  await say(page, REPORT);
+  await card.locator(".cc-card-title").first().click();
+  await turnArrives();
+  await expect(card).toHaveCount(0);
+
+  await say(page, REPORT);
+  await expect(laterCard).toHaveCount(0, { timeout: 20_000 });
+  const control = card.locator("[data-table-export]");
+  await control.focus();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  await expect(control).toBeFocused();
+  await turnArrives();
+  await expect(control).toBeFocused();
+
+  // Once the keyboard is elsewhere it is an earlier turn's card, and leaves the stage.
+  await page.locator("[data-composer]").focus();
+  await expect(card).toHaveCount(0);
 });
 
 test("the turn's steps are chips, and its cards stay through an approval", async ({ page, request }) => {
@@ -349,6 +389,34 @@ test.describe("on a phone", () => {
   });
 });
 
+test("between a phone and a desktop the project's name and the header's controls keep clear of each other", async ({ page, request }) => {
+  await page.setViewportSize({ width: 640, height: 800 });
+  await chooseLayout(request, "stage");
+  await openApp(page);
+  await say(page, "hỏi tôi");
+  await expect(page.locator('[data-inbox-mark="waiting"]')).toBeVisible({ timeout: 20_000 });
+  for (const width of [600, 620, 640]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect
+      .poll(async () => {
+        const pill = (await page.locator("[data-stage-project]").boundingBox())!;
+        const status = (await page.locator(".cc-status").boundingBox())!;
+        return { wide: pill.width >= 44, clear: pill.x + pill.width <= status.x };
+      }, { message: `${width}px` })
+      .toEqual({ wide: true, clear: true });
+  }
+});
+
+test("with a sideways phone's keyboard up, the closed stage keeps the command bar on the screen", async ({ page, request }) => {
+  await page.setViewportSize({ width: 740, height: 360 });
+  await chooseLayout(request, "stage");
+  await openApp(page);
+  await page.locator("[data-composer]").fill("một hai ba");
+  // What is left above an open keyboard.
+  await page.setViewportSize({ width: 740, height: 170 });
+  await expect(page.locator("[data-composer]")).toBeInViewport({ ratio: 1 });
+});
+
 for (const [where, size] of [["a card beside the Orb", { width: 1440, height: 900 }], ["a row of the transcript", { width: 1000, height: 800 }]] as const) {
   test(`a question still waiting from an earlier turn stays on the stage as ${where}`, async ({ page, request }) => {
     await page.setViewportSize(size);
@@ -385,5 +453,4 @@ test("without WebGL the orb is cut to its ball instead of drawing a dark square"
   await expect(orb).toBeVisible({ timeout: 20_000 });
   expect(await orb.evaluate((node) => getComputedStyle(node).clipPath)).toBe("circle(27%)");
   await page.screenshot({ path: "/tmp/stage-orb-fallback.png" });
-  await chooseLayout(request, "classic");
 });

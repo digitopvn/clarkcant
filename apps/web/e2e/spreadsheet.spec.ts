@@ -1,7 +1,8 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, test, type FrameLocator, type Page, type Request, type Route } from "@playwright/test";
+import { expect, type FrameLocator, type Page, type Request, type Route } from "@playwright/test";
+import { test } from "./layout-journeys.ts";
 
 /**
  * The reference spreadsheet, from the conversation.
@@ -564,6 +565,9 @@ test.describe("on a touch screen", () => {
     await expect(address).toHaveText("A1");
 
     // A mouse selects a range by dragging across it.
+    // A drag starts and ends on cells the person can see; the stage's phone drawer gives the view less room than the
+    // classic page, so the last of them may still be below its edge.
+    await frame.locator(".cell[data-cell='B4']").scrollIntoViewIfNeeded();
     const from = await frame.locator(".cell[data-cell='A2']").boundingBox();
     const to = await frame.locator(".cell[data-cell='B4']").boundingBox();
     if (from === null || to === null) throw new Error("the cells to drag across are not on screen");

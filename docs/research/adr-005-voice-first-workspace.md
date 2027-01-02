@@ -63,3 +63,21 @@ Continue to use #209 for continuity, #507 for runtime capabilities, #764 for
 realtime interaction and #772/#778 for reliable controls. #796 owns release
 evidence, including independent completion by both audiences and recovery with
 the workspace disabled.
+
+## Addendum: the stage layout is the default ([#1135](https://github.com/digitopvn/clarkcant/issues/1135))
+
+The stage layout ([#1121](https://github.com/digitopvn/clarkcant/issues/1121)) draws this decision on screen: the
+Orb in the middle, results beside it, and chat as a drawer over the same transcript and composer. It was opt-in while
+parts were missing. It is now the default, so the consequence above that says not to move people to the new surface
+automatically no longer applies to this layout: an install where nobody chose a layout draws the stage after it
+updates. [DESIGN.md](../../DESIGN.md) §6.1 says how it behaves.
+
+- The classic layout stays a supported choice in Settings → Experience, by a sentence, with `/layout`, or by the
+  agent. A stored choice is kept. This is the return path the consequence above asks to have tested.
+- The change is a layout, not a second application. History, drafts, pins, permissions, running work, widget formats
+  and the typed actions are the same in both, and changing layout replays nothing and grants nothing.
+- A journey that covers behaviour has to hold in both layouts. The browser suite runs them on the stage by default,
+  and `CC_E2E_LAYOUT=classic` runs the same journeys on the classic layout, which CI does for changes on their way to `main`; the `stage-*.spec.ts` journeys cover the
+  stage with chat closed.
+- The flip does not add evidence for real speech, native devices or independent hosts. The acceptance checks above
+  still stand for those.

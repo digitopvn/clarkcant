@@ -3,7 +3,8 @@ import { type IncomingHttpHeaders, createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { replyCards, test } from "./layout-journeys.ts";
 
 import { DEFAULT_EXECUTION_POLICY_CONFIG } from "@clarkcant/contracts";
 
@@ -81,9 +82,10 @@ async function openMapSettings(page: Page) {
 
 async function placeMap(page: Page) {
   await say(page, "đặt bản đồ");
-  const viewport = page.getByRole("region", { name: "Bản đồ: Chặng giao hàng" }).last();
-  await expect(viewport).toBeVisible({ timeout: 20_000 });
-  return page.locator("[data-widget-instance]").filter({ has: viewport }).last();
+  // The newest map: the stage lifts it out of its reply, ahead of the transcript that holds the older ones.
+  const card = replyCards(page, "[data-widget-instance]:has([aria-label='Bản đồ: Chặng giao hàng'])").last();
+  await expect(card.getByRole("region", { name: "Bản đồ: Chặng giao hàng" })).toBeVisible({ timeout: 20_000 });
+  return card;
 }
 
 interface Seen {

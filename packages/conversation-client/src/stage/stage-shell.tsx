@@ -25,7 +25,7 @@ import { auraState, runningSatellites } from "./orb-state.ts";
 import { ProjectPill } from "./project-pill.tsx";
 import { loadShell, showStageView, useShownShell } from "./shell-store.ts";
 import { StageLinks } from "./stage-links.tsx";
-import { showStageSlots, useStageVoice } from "./stage-presence.ts";
+import { showStageSlots, useStageVoice, useStageWaiting } from "./stage-presence.ts";
 import { followStagePalette, installStageLayout } from "./stage-sheets.ts";
 
 export interface StageShellProps {
@@ -44,6 +44,8 @@ export interface StageShellProps {
   resolvedTheme: ResolvedColorScheme;
   onToggleScheme: (scheme: ResolvedColorScheme) => void;
   model: string | undefined;
+  /** The chord that changes the model, as this keyboard spells it, when the node has profiles to change between. */
+  modelShortcut: string | undefined;
   onOpenModel: () => void;
   onTalk: () => void;
   onOpenLibrary: () => void;
@@ -89,7 +91,7 @@ function orbDiameter(chatOpen: boolean, hero: boolean): number {
   if (chatOpen) return 104;
   if (typeof window === "undefined") return 240;
   const { innerWidth: width, innerHeight: height } = window;
-  const [largest, ofHeight, ofWidth] = width < 600 ? [176, 0.22, 0.45] : hero ? [240, 0.27, 0.5] : [260, 0.29, 0.42];
+  const [largest, ofHeight, ofWidth] = width < 600 ? [176, hero ? 0.18 : 0.22, 0.45] : hero ? [240, 0.27, 0.5] : [260, 0.29, 0.42];
   return Math.round(Math.max(112, Math.min(largest, height * ofHeight, width * ofWidth)));
 }
 
@@ -146,23 +148,35 @@ interface Targets {
   voiceBar: Element | null;
   canvasOpen: boolean;
   pinned: boolean;
+  /** A widget or a dashboard opened to be worked in, which takes the stage (`editor-window-styles.ts`). */
+  openView: boolean;
 }
 
-const NO_TARGETS: Targets = { status: null, context: null, model: null, theme: null, chat: null, composer: null, voiceBar: null, canvasOpen: false, pinned: false };
+const NO_TARGETS: Targets = { status: null, context: null, model: null, theme: null, chat: null, composer: null, voiceBar: null, canvasOpen: false, pinned: false, openView: false };
 
 function applePlatform(): boolean {
   return typeof navigator !== "undefined" && /mac|iphone|ipad|ipod/i.test(navigator.platform);
 }
 
+/*
+ * Opening another conversation draws the conversation again from nothing. The drawer is how the person is looking, not
+ * part of a conversation, so it stays as they had it until the page is loaded again.
+ */
+let drawerLeftOpen = false;
+
 function Stage({ shell, ...props }: StageShellProps & { shell: HTMLDivElement }): ReactElement {
   const { client, connection, listening, working, composerInput } = props;
   const t = useT();
-  const [chatOpen, setChatOpen] = useState(false);
+  const [chatOpen, setChatOpen] = useState(drawerLeftOpen);
+  useEffect(() => {
+    drawerLeftOpen = chatOpen;
+  }, [chatOpen]);
   // The statusline is folded away on the stage until it is asked for; the drawer, being the chat, always shows it.
   const [statusOpen, setStatusOpen] = useState(false);
   const [targets, setTargets] = useState<Targets>(NO_TARGETS);
   const satellites = useRunningWork(client, props.workKey);
   const voice = useStageVoice();
+  const waiting = useStageWaiting();
   const { diameter, room } = useWindowFit(chatOpen, props.hero);
   const [frame, setFrame] = useState<HTMLDivElement | null>(null);
   const [orb, setOrb] = useState<HTMLDivElement | null>(null);
@@ -202,11 +216,16 @@ function Stage({ shell, ...props }: StageShellProps & { shell: HTMLDivElement })
   }, [asked, client, said, shell]);
 
   // Cards stay in the transcript while the canvas covers the stage, or pinned widgets already stand beside the chat.
-  const lift = room && !targets.canvasOpen && !(chatOpen && targets.pinned);
+  // A card that waits for the person stays there too while an open view takes the stage's place for it.
+  const lift = room && !targets.canvasOpen && !(chatOpen && targets.pinned) && !(waiting && !chatOpen && targets.openView);
+  // Waiting and not beside the Orb: the card is given the room, and the rest of the stage keeps what it leaves.
+  const held = waiting && !lift;
   useLayoutEffect(() => {
     shell.dataset.stageChat = chatOpen ? "open" : "closed";
+    if (held) shell.dataset.stageCard = "true";
+    else delete shell.dataset.stageCard;
     showStageView({ active: true, chatOpen, lift });
-  }, [chatOpen, lift, shell]);
+  }, [chatOpen, held, lift, shell]);
   useLayoutEffect(() => {
     if (statusOpen) shell.dataset.stageStatus = "open";
     else delete shell.dataset.stageStatus;
@@ -215,6 +234,7 @@ function Stage({ shell, ...props }: StageShellProps & { shell: HTMLDivElement })
     () => () => {
       delete shell.dataset.stageStatus;
       delete shell.dataset.stageChat;
+      delete shell.dataset.stageCard;
       showStageView({ active: false, chatOpen: false, lift: false });
     },
     [shell],
@@ -236,9 +256,27 @@ function Stage({ shell, ...props }: StageShellProps & { shell: HTMLDivElement })
       voiceBar: shell.querySelector('.cc-voice-scrim[data-voice-collapsed="true"] .cc-voice-controls'),
       canvasOpen: shell.hasAttribute("data-canvas-open"),
       pinned: shell.querySelector(".cc-body > :is(.cc-pins, .cc-pin-expanded)") !== null,
+      openView: shell.querySelector(".cc-body > .cc-pin-expanded :is(.cc-widget-frame, [data-dashboard-host])") !== null,
     };
     setTargets((current) => ((Object.keys(next) as (keyof Targets)[]).every((key) => current[key] === next[key]) ? current : next));
   });
+
+  // How much of the foot of the window the voice bar takes, for the conversation to end above it.
+  const voiceControls = targets.voiceBar;
+  useLayoutEffect(() => {
+    const bar = voiceControls?.closest<HTMLElement>(".cc-voice");
+    if (bar === null || bar === undefined) return undefined;
+    const measure = (): void => shell.style.setProperty("--cc-stage-voice-room", `${String(Math.ceil(window.innerHeight - bar.getBoundingClientRect().top))}px`);
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(bar);
+    window.addEventListener("resize", measure);
+    return () => {
+      watch.disconnect();
+      window.removeEventListener("resize", measure);
+      shell.style.removeProperty("--cc-stage-voice-room");
+    };
+  }, [shell, voiceControls]);
 
   // Focus goes into the drawer with it, and back to where it was opened from when it closes.
   useEffect(() => {
@@ -399,9 +437,11 @@ function Stage({ shell, ...props }: StageShellProps & { shell: HTMLDivElement })
             data-stage-model="true"
             aria-label={t("stage.model").replace("{model}", props.model)}
             title={t("stage.model").replace("{model}", props.model)}
+            aria-keyshortcuts={props.modelShortcut === undefined ? undefined : apple ? "Meta+]" : "Control+]"}
             onClick={props.onOpenModel}
           >
             <span>{props.model}</span>
+            {props.modelShortcut !== undefined && <kbd aria-hidden="true">{props.modelShortcut}</kbd>}
             <svg className="cc-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M7 10l5 5 5-5" />
             </svg>

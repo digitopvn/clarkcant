@@ -16,7 +16,9 @@ export const ORB_AURA_CSS = `
 .cc-orb-aura-glow {
   position: absolute; inset: -46%; border-radius: 50%; opacity: 0.85;
   background: radial-gradient(circle, color-mix(in srgb, var(--cc-accent) 30%, transparent), color-mix(in srgb, var(--cc-accent) 9%, transparent) 40%, transparent 66%);
-  animation: cc-orb-aura-breathe 7s ease-in-out infinite;
+  /* A few steps a second rather than every frame: a glow this soft reads the same, and a machine that composites on
+     its CPU is not asked to blend the whole of it again each time, which cost the Orb frames. */
+  animation: cc-orb-aura-breathe 7s steps(7) infinite;
 }
 [data-cc-theme="light"] .cc-orb-aura-glow { opacity: 0.5; }
 

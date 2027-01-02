@@ -1,7 +1,8 @@
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, test, type APIRequestContext } from "@playwright/test";
+import { expect, type APIRequestContext } from "@playwright/test";
+import { placedCard, test } from "./layout-journeys.ts";
 
 import { DEFAULT_EXECUTION_POLICY_CONFIG } from "@clarkcant/contracts";
 
@@ -212,7 +213,7 @@ test("a row whose files changed after the list was made goes out of date, and it
   await expect(rows).toHaveCount(rowsBefore + 1, { timeout: 20_000 });
 
   // The new list shows the files as they are now, so its row installs; the old one stays out of date.
-  const relisted = rows.last();
+  const relisted = await placedCard(page, `[data-marketplace-package='${PACKAGE}']`, rowsBefore);
   await expect(relisted.locator("[data-install-state]")).toHaveCount(0);
   await relisted.locator(`[data-install-package='${PACKAGE}']`).click();
   await expect(relisted.locator("[data-install-state]")).toHaveAttribute("data-install-state", "installed", { timeout: 20_000 });

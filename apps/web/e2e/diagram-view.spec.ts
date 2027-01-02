@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
+import { cardsReturned, test } from "./layout-journeys.ts";
 
 const DATA_DIR = join(process.cwd(), ".data", "e2e");
 const NODE_PORT = process.env.CC_E2E_NODE_PORT;
@@ -151,6 +152,10 @@ test("the conversation diagram is drawn without script, moves along its edges by
   // On a phone the drawing keeps its size and scrolls inside its card; the page itself does not scroll sideways.
   await page.setViewportSize({ width: 390, height: 844 });
   const scroller = restored.locator("[data-diagram-scroll]");
+  // A narrow window has no room beside the Orb, so the stage puts the card back into the conversation, where it is drawn
+  // anew and enters again, a little small until it has.
+  await cardsReturned(page);
+  await scroller.evaluate((element) => Promise.all(document.getAnimations().filter((animation) => animation.effect instanceof KeyframeEffect && animation.effect.target?.contains(element) === true).map((animation) => animation.finished)));
   const darkFill = await restored.locator("[data-diagram-node='plan'] .cc-diagram-shape").evaluate((element) => getComputedStyle(element).fill);
   for (const scheme of ["dark", "light"] as const) {
     await page.emulateMedia({ colorScheme: scheme });

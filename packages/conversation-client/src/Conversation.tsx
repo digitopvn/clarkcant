@@ -68,7 +68,7 @@ import { useConnectionStatus } from "./use-connection-status.ts";
 import { useNodeEvents } from "./use-node-events.ts";
 import { ConnectionNotice } from "./connection-notice.tsx";
 import { useActiveModel } from "./use-active-model.ts";
-import { useModelAlias } from "./use-model-alias.ts";
+import { modelSwitchShortcut, useModelAlias } from "./use-model-alias.ts";
 import type { PhotoMicrophone, PhotoVoiceClient } from "./use-photo-voice.ts";
 import { useDynamicSuggestions } from "./use-dynamic-suggestions.ts";
 import { useInputModalityState } from "./use-input-modality-state.ts";
@@ -202,6 +202,10 @@ const PLACEHOLDER_PHRASE_KEYS = ["composer.placeholder.1", "composer.placeholder
 const CARD_READS_MAX = 3;
 
 const NO_MESSAGES: Timeline["messages"] = [];
+
+/** How far down the page an element is laid out, which a transform drawing it elsewhere does not change. */
+const layoutTop = (element: HTMLElement | null): number =>
+  element === null ? 0 : element.offsetTop + layoutTop(element.offsetParent as HTMLElement | null);
 
 export function Conversation({
   client,
@@ -651,9 +655,31 @@ export function Conversation({
   // Both streams follow the same reader's choice. A spoken reply never owns the typed send's busy state.
   useEffect(() => {
     const node = scroller.current;
-    if (node === null || !followsBottomNow()) return;
+    // The start screen with no model yet keeps the card that says so in view instead (below).
+    if (node === null || !followsBottomNow() || (heroPhase === "shown" && needsModel === true)) return;
     scrollAsTranscript(node, { top: node.scrollHeight, behavior: followScrollBehavior(node) });
   }, [followsBottomNow, live, pendingUser, scroller, timeline, voiceReply]);
+
+  // The start screen is read rather than followed: the card that says a model is missing, and fixes it, is in view,
+  // the nearest way there and never past its top. The room above it is still being laid out when it arrives, so it is
+  // brought back whenever that room changes.
+  useEffect(() => {
+    const node = scroller.current;
+    if (node === null || heroPhase !== "shown" || needsModel !== true) return;
+    const setup = node.querySelector<HTMLElement>("[data-needs-model]");
+    if (setup === null) return;
+    const room = new ResizeObserver(() => {
+      if (!followsBottomNow()) return;
+      // Where the card is laid out, not where its entrance is drawing it.
+      const at = layoutTop(setup) - layoutTop(node);
+      const top = Math.min(at, Math.max(node.scrollTop, at + setup.offsetHeight - node.clientHeight));
+      scrollAsTranscript(node, { top, behavior: "instant" });
+    });
+    // Observing reports both once straight away.
+    room.observe(node);
+    room.observe(setup);
+    return () => room.disconnect();
+  }, [followsBottomNow, heroPhase, needsModel, scroller]);
 
   const desktop = useDesktopWindow();
   const askedAbout = screens.asking;
@@ -1151,6 +1177,7 @@ export function Conversation({
           onToggleScheme={applyThemeChoice}
           // Like the composer's label: no model is named while the node says one still has to be chosen.
           model={needsModel === true ? undefined : modelAlias ?? activeModel?.id}
+          modelShortcut={needsModel === true || modelAlias === undefined ? undefined : modelSwitchShortcut(typeof navigator === "undefined" ? undefined : navigator.platform)}
           onOpenModel={() => void appIntents.openSettings("ai")}
           onTalk={() => void talkFromHere(openVoice)}
           onOpenLibrary={() => appIntents.clickIntent("artifacts.open")}

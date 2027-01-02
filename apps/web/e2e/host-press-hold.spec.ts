@@ -2,6 +2,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { DEFAULT_EXECUTION_POLICY_CONFIG } from "@clarkcant/contracts";
 
 import { box, composer, middle, send, test, type Bench } from "./canvas-bench.ts";
+import { STAGE_RUN } from "./layout-journeys.ts";
 import { holdNodeEvents } from "./node-events-hold.ts";
 
 /**
@@ -80,8 +81,9 @@ test.describe("on a phone", () => {
 
 test("a held Delete conversation button looks held", async ({ bench }) => {
   const { page, api } = bench;
-  // Narrow, so the question wraps tall enough to lie over the card under it.
-  await page.setViewportSize({ width: 390, height: 844 });
+  // Narrow, so the question wraps tall enough to lie over the card under it. The stage's drawer has a heading of its own
+  // above the transcript, so there the window is shorter too: the transcript follows its end and the card stands higher.
+  await page.setViewportSize({ width: 390, height: STAGE_RUN ? 600 : 844 });
   await api("PUT", "/preferences/execution.policy", { value: { ...DEFAULT_EXECUTION_POLICY_CONFIG, mode: "guarded" } });
   await openApp(bench);
   await send(page, "đặt ghi chú");

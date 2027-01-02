@@ -324,6 +324,7 @@ jobs:
           E2E_SPECS: ${{ inputs.e2e_specs }}
           E2E_REPEAT: ${{ inputs.e2e_repeat }}
           E2E_SHARD: ${{ matrix.shard }}
+          TARGET_BRANCH: ${{ github.base_ref || github.ref_name }}
         run: |
           set -f
           args=()
@@ -346,6 +347,12 @@ jobs:
             args+=("$spec")
           done
           pnpm test:e2e "${args[@]}"
+          # `classic` stays a layout a person can choose, so on the way to a stable release the same journeys run on it
+          # too; changes into `dev` do not pay for the second pass. A classic run leaves the stage-* journeys out, so
+          # chosen specs that are all stage ones have nothing to run.
+          if [ "$TARGET_BRANCH" = main ]; then
+            CC_E2E_LAYOUT=classic pnpm test:e2e "${args[@]}" --pass-with-no-tests
+          fi
 
       # A failure on the runner is otherwise known only by its message: the trace, screenshot and page snapshot of
       # each failed attempt are what show what the page was doing when it failed.

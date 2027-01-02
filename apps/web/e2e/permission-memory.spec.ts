@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { replyCards, test } from "./layout-journeys.ts";
 
 import { startOwnNode, type OwnNode } from "./own-node.ts";
 
@@ -56,7 +57,8 @@ async function guard(page: Page): Promise<void> {
 async function askAndRead(page: Page, cards: number): Promise<void> {
   await send(page, "gọi ra ngoài thử");
   await expect(approvals(page)).toHaveCount(cards, { timeout: 20_000 });
-  const card = approvals(page).last();
+  // The newest: the stage holds the current turn's card ahead of the earlier ones in the page.
+  const card = replyCards(page, '[data-host-card="approval"]').last();
   await expect(card).toHaveAttribute("data-decision", "pending");
   await expect(card.locator("[data-approval-remember-note]")).toContainText("127.0.0.1:9/cc-fixture");
   await expect(card.locator('[data-approve-remember="session"]')).toBeEnabled();

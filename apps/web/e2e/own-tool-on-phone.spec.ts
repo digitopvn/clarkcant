@@ -1,4 +1,5 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
+import { test } from "./layout-journeys.ts";
 
 import { closePageAfterEach } from "./close-page.ts";
 import { type OwnNode, startOwnNode } from "./own-node.ts";

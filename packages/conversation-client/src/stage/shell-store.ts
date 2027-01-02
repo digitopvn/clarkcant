@@ -3,16 +3,18 @@
  *
  * The choice is the node's `experience.shell` preference. This module keeps the page's copy of it, so every control that
  * changes it (the Settings row, a spoken or typed command, the agent) redraws at once, and remembers it on this device so
- * a reload does not show the classic layout while the node is still answering.
+ * a reload does not show the other layout while the node is still answering.
  */
 import { useSyncExternalStore } from "react";
 
-import { shellNameSchema, type ShellName } from "@clarkcant/contracts";
+import { PREFERENCE_REGISTRY, shellNameSchema, type ShellName } from "@clarkcant/contracts";
 
 import type { GatewayClient } from "../api.ts";
 import type { MessageKey } from "../i18n/messages.ts";
 
 const STORAGE_KEY = "cc.shell";
+/** What is drawn before the node has said, and on a device that remembers nothing: the preference's own default. */
+const DEFAULT_SHELL = shellNameSchema.parse(PREFERENCE_REGISTRY["experience.shell"].default);
 
 let shown: ShellName | undefined;
 /** Which read or write was asked for last, so an older read answering late cannot put back the layout a write replaced. */
@@ -22,9 +24,9 @@ const listeners = new Set<() => void>();
 function remembered(): ShellName {
   try {
     const stored = shellNameSchema.safeParse(globalThis.localStorage?.getItem(STORAGE_KEY));
-    return stored.success ? stored.data : "classic";
+    return stored.success ? stored.data : DEFAULT_SHELL;
   } catch {
-    return "classic";
+    return DEFAULT_SHELL;
   }
 }
 
@@ -51,7 +53,7 @@ export function subscribeToShell(listener: () => void): () => void {
 }
 
 export function useShownShell(): ShellName {
-  return useSyncExternalStore(subscribeToShell, shownShell, () => "classic");
+  return useSyncExternalStore(subscribeToShell, shownShell, () => DEFAULT_SHELL);
 }
 
 /** What the stage reads from the node's preferences: the layout, and whether a code face was chosen by the person. */

@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, test, type APIRequestContext, type FrameLocator, type Page } from "@playwright/test";
+import { expect, type APIRequestContext, type FrameLocator, type Page } from "@playwright/test";
+import { test } from "./layout-journeys.ts";
 
 /**
  * A package capability that runs as a durable job, followed from its widget.

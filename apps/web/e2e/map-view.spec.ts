@@ -3,7 +3,8 @@ import { type IncomingHttpHeaders, createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
+import { cardsReturned, test } from "./layout-journeys.ts";
 
 const DATA_DIR = join(process.cwd(), ".data", "e2e");
 const NODE_PORT = process.env.CC_E2E_NODE_PORT;
@@ -149,6 +150,8 @@ test("the conversation map is keyboard accessible, host-persisted, offline by de
   await page.screenshot({ path: testInfo.outputPath("map-1280-dark.png"), fullPage: false });
   await page.setViewportSize({ width: 390, height: 844 });
   await expect.poll(() => page.evaluate(() => document.documentElement.getAttribute("data-cc-theme"))).toBe("dark");
+  // A narrow window has no room beside the Orb, so the stage draws the card anew in the conversation.
+  await cardsReturned(page);
   await restored.scrollIntoViewIfNeeded();
   expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0);
   const box = await restored.locator("[data-map-viewport]").boundingBox();

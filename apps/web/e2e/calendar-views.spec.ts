@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
+import { placedCard, test } from "./layout-journeys.ts";
 
 import { BOTTOM_FOLLOW_SLACK_PX } from "../../../packages/conversation-client/src/follow-bottom.ts";
 
@@ -77,7 +78,7 @@ async function place(page: Page, which: Which): Promise<Locator> {
   const before = await page.locator(CALENDARS).count();
   await say(page, `đặt lịch mẫu${which === "" ? "" : ` ${which}`}`);
   await expect(page.locator(CALENDARS)).toHaveCount(before + 1, { timeout: 20_000 });
-  return page.locator(CALENDARS).nth(before);
+  return placedCard(page, CALENDARS, before);
 }
 
 /** Which conversation the page is in, read from the requests the page itself makes for it. */
@@ -139,7 +140,6 @@ test("the month view places events by the calendar's timezone, walks days from t
   await page.clock.setFixedTime(NOW);
   const conversation = watchConversation(page);
   await openApp(page);
-  const before = await page.locator(CALENDARS).count();
   const calendar = await place(page, "");
 
   // The events are a sample and the calendar says so; they are not local records, so it does not claim they are.
@@ -197,7 +197,7 @@ test("the month view places events by the calendar's timezone, walks days from t
 
   // After a reload the calendar opens as it was left.
   await openApp(page);
-  const again = page.locator(CALENDARS).nth(before);
+  const again = calendar;
   await expect(again.locator(selectedEvent(BERLIN))).toBeVisible({ timeout: 20_000 });
 
   // Escape clears the event, and the node forgets it too.
@@ -213,7 +213,6 @@ test("the week view shows all-day and overnight events on each of their days, wi
   await page.clock.setFixedTime(NOW);
   const conversation = watchConversation(page);
   await openApp(page);
-  const before = await page.locator(CALENDARS).count();
   const calendar = await place(page, "tuần");
 
   await expect(calendar.locator("[data-calendar-view='week']")).toBeVisible();
@@ -279,7 +278,7 @@ test("the week view shows all-day and overnight events on each of their days, wi
     .poll(() => heldView(page, conversation(), instanceId), { timeout: 10_000 })
     .toEqual({ view: "week", selectedDate: "2026-10-13" });
   await openApp(page);
-  await expect(page.locator(CALENDARS).nth(before).locator("ol[data-calendar-week-of='2026-10-12']")).toBeVisible({ timeout: 20_000 });
+  await expect(calendar.locator("ol[data-calendar-week-of='2026-10-12']")).toBeVisible({ timeout: 20_000 });
 });
 
 test("the agenda lists the month's days with events, marks now, and switches views from the same calendar", async ({ page }) => {
