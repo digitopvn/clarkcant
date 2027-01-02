@@ -1,3 +1,4 @@
+import { ANSWER_BUTTONS, watchCardReading } from "./host-card-reading.ts";
 import { pressAnswers, pressesSettled, QUESTION_READING_MS, watchPresses, windowIsAttended } from "./host-question.tsx";
 import { recentGround, REMEMBERED_MS, visibleArea, type Area } from "./host-question-place.ts";
 
@@ -15,7 +16,8 @@ import { recentGround, REMEMBERED_MS, visibleArea, type Area } from "./host-ques
  *
  * A button that would refuse a press says so: it is marked while it has not stood long enough and while presses are still
  * going on. A button that replaces or throws away somebody's words (`data-press-deliberate`) follows the rule wherever
- * it stands, since a second press meant for the button it took the place of would otherwise do it.
+ * it stands, since a second press meant for the button it took the place of would otherwise do it. A button that allows
+ * or answers what a card asks is also held until what it asks has been read (`host-card-reading.ts`).
  */
 
 /** A host card, and the host's other places for a decision or a download that stand outside a card. */
@@ -56,6 +58,8 @@ export function guardPresses(): () => void {
   /** The buttons held back, each with what `aria-disabled` said before. */
   const held = new Map<HTMLElement, string | null>();
   let pressed: { area: Area; at: number }[] = [];
+  const reading = watchCardReading();
+  const unread = (button: HTMLElement): boolean => button.matches(ANSWER_BUTTONS) && !reading.read(button);
 
   /** The places a person may be pressing for a widget's sake. */
   const ground = (now: number): Area[] => {
@@ -108,16 +112,17 @@ export function guardPresses(): () => void {
     const settled = pressesSettled();
     const looked = new Set<Element>();
     const waiting = new Set<HTMLElement>();
-    // With no widget about and nothing held, only the buttons that always wait need a look.
-    const asked = spots.length === 0 && held.size === 0 ? DELIBERATE : `${GUARDED}, ${DELIBERATE}`;
+    // With no widget about and nothing held, only the buttons that always wait, or are read first, need a look.
+    const asked = spots.length === 0 && held.size === 0 ? `${ANSWER_BUTTONS}, ${DELIBERATE}` : `${GUARDED}, ${DELIBERATE}`;
     for (const button of document.querySelectorAll<HTMLElement>(asked)) {
       if (!guarded(button)) continue;
       looked.add(button);
+      if (button.matches(ANSWER_BUTTONS)) reading.place(button);
       const stands = look(button, spots, now);
       // One held when a run of presses reached it waits for the run to end, however long ago the widget left: forgetting
       // the ground must not hand the button to the rest of the run.
       const wait = stands === undefined ? !settled && held.has(button) : !settled || readyAt(stands, now) === undefined;
-      if (!wait) continue;
+      if (!unread(button) && !wait) continue;
       waiting.add(button);
       // A button its card has already turned off keeps the card's own word for it. One held here is marked again if a
       // redraw wrote over the mark.
@@ -141,10 +146,18 @@ export function guardPresses(): () => void {
     });
   };
 
+  const onActed = (): void => reading.acted();
+  const ACTS = ["pointerdown", "keydown", "wheel", "touchstart"] as const;
+
   // On the window and while capturing, so a press that does not count never reaches the button's own handler.
   const onClick = (event: MouseEvent): void => {
     const button = event.target instanceof Element ? event.target.closest("button") : null;
     if (button === null || !guarded(button)) return;
+    if (unread(button)) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     const now = Date.now();
     // Looked at again at the press: a button that has just moved is not the one the person read.
     const stands = look(button, ground(now), now);
@@ -157,12 +170,14 @@ export function guardPresses(): () => void {
 
   window.addEventListener("pointerdown", onPointerDown, true);
   window.addEventListener("click", onClick, true);
+  for (const name of ACTS) window.addEventListener(name, onActed, { capture: true, passive: true });
   // Asked again and again rather than by events: what moves a button (a frame growing, a reply arriving) says nothing.
   const timer = setInterval(scan, 100);
   return () => {
     clearInterval(timer);
     window.removeEventListener("pointerdown", onPointerDown, true);
     window.removeEventListener("click", onClick, true);
+    for (const name of ACTS) window.removeEventListener(name, onActed, true);
     for (const button of held.keys()) release(button);
   };
 }
