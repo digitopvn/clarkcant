@@ -65,3 +65,4 @@ export {
   type ModelBudget,
   type ModelSelection,
 } from "./env-file.ts";
+export { modelConfigHoldsKey } from "./model-config-key.ts";

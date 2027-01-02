@@ -485,9 +485,9 @@ const FOLLOW_EVERY_MS = 10 * 60_000;
 const FOLLOWED_FOR_MS = 14 * 86_400_000;
 
 export interface TaskDispatcher {
-  /** Evaluate a local scheduled project before consuming its pending run. */
   /** Whether starting this task will wait for the person's approval, by the same policy question dispatch asks. */
   asksBeforeRunning?: (input: { taskId: string; capabilityRef: string; executionNodeId: string }) => boolean;
+  /** Evaluate a local scheduled project before consuming its pending run. */
   scheduledProjectWait?: (task: TaskRecord, resume?: () => void) => ScheduledWait | "checking" | undefined;
   /**
    * Whether the built-in worker may be tried for a routine: a worker loaded the pack on this node and there is a model
@@ -929,9 +929,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
   const localWait = (task: TaskRecord, resume?: () => void): ScheduledWait | "checking" | undefined => {
     const route = selected?.taskId === task.taskId ? selected : undefined;
     const wait = scheduledProjectWait(deps, task, "pending", route?.launch);
-    // Whether the model configuration holds the key is known only by asking for a route, so one is asked for first.
-    const askRoute = wait === "model" && !route && resume !== undefined && deps.workerModel?.available() === true;
-    if (wait && !askRoute) return wait === "model" && route && !route.launch ? route.wait : wait;
+    if (wait) return wait;
     if (closing || running >= maxConcurrent) return "busy";
     if (route) return route.wait;
     if (resume && !routing.has(task.taskId)) {
@@ -1249,14 +1247,8 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
 
     const scheduled = isScheduledProject(deps, task);
     const changedSchedule = { code: "worker-failed", check: "schedule", detail: "Check the timer, model, project access and execution policy." } as const;
-    let scheduledWait = scheduled ? scheduledProjectWait(deps, task, "started") : undefined;
-    if (scheduledWait === "model") {
-      // A key kept only in the model configuration is found by asking for the route, which a restart forgets.
-      const launch = await deps.workerModel?.launch({ dataClass: dataClassOfText(task.goal) }).catch(() => undefined);
-      if (launch) scheduledWait = scheduledProjectWait(deps, task, "started", launch);
-    }
     if (scheduled && (job.capabilityRef !== CONTROLLED_CODE_TASK.ref || job.executionNodeId !== deps.conductor.nodeId ||
-        scheduledWait)) {
+        scheduledProjectWait(deps, task, "started"))) {
       freeLease();
       await refuse(job, changedSchedule);
       return;
@@ -2660,10 +2652,13 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         const scheduled = isScheduledProject(deps, task);
         // A routine on the built-in worker is refused where it would be asked, so it never waits.
         if (!scheduled && task.origin?.kind === "persistent" && descriptor.readiness.authorized !== true) return false;
+        const intent = executionIntentOf(task.origin);
+        // Nor does one refused for an effect it was not given.
+        if (!scheduled && task.origin?.kind === "persistent" && !intentCovers(intent, descriptor.effectCategory)) return false;
         const digest = taskEffectDigest(taskId, capabilityRef);
         const decision = dispatchPolicy(
           readExecutionPolicy({ db, now: at }, principalId), descriptor.effectCategory, digest, scheduled,
-          executionIntentOf(task.origin),
+          intent,
         );
         return decision.kind === "ask" &&
           !authorizingGrant(db, { db, nodeId, now: at, newId }, { taskId }, digest);

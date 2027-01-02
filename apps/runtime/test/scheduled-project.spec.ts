@@ -12,7 +12,7 @@ import {
 import { CONTROLLED_CODE_TASK } from "@clarkcant/project-work";
 import {
   allRows, appendMessage, createConversation, effectsForTask, getPersistentIntent, getSignalDelivery, getTask,
-  messagesSince, nextMessageSequence, readCredential, recordSignalDelivery,
+  messagesSince, nextMessageSequence, readCredential, recordSignalDelivery, suppressNoticeKind,
 } from "@clarkcant/storage";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
@@ -40,7 +40,7 @@ let dispatcher: TaskDispatcher;
 let automation: AutomationService;
 let now: Instant;
 
-async function boot(env: NodeJS.ProcessEnv = {}) {
+async function boot(env: NodeJS.ProcessEnv = {}, maxConcurrent?: number) {
   const dataDir = join(dir, "node");
   services = bootNodeServices({ dataDir, label: "Scheduled project" });
   const { conductor, projects, runtime } = services;
@@ -52,6 +52,7 @@ async function boot(env: NodeJS.ProcessEnv = {}) {
   });
   dispatcher = createTaskDispatcher({
     conductor, workerModel, scheduledProjects: projects, ...taskDispatchReports(services),
+    ...(maxConcurrent === undefined ? {} : { maxConcurrent }),
     projectRoots: projects.roots, ownedRoots: projects.roots, ownerPrincipalId: () => ownerPrincipalId,
     worktreesDir: () => join(dataDir, "worktrees"), allowedDataClasses: (model) => nodeAllowedDataClasses(services, model),
   });
@@ -379,6 +380,22 @@ const keyed = () => ({
   CC_MODEL_PROVIDER: "openai", CC_MODEL_ID: "gpt-4o-mini", PI_CODING_AGENT_DIR: join(dir, "pi"), OPENAI_API_KEY: crypto.randomUUID(),
 });
 
+function decide(decision: "granted" | "denied") {
+  const { db, identity: { nodeId, ownerPrincipalId } } = services.runtime;
+  const [approval] = allRows<{ approval_id: string; task_id: string; operation_digest: string }>(db,
+    "SELECT approval_id, task_id, operation_digest FROM approvals WHERE decision = 'pending'");
+  return decideTaskApprovalForNode(
+    {
+      coordination: { db, nodeId, now: () => services.conductor.now(), newId: services.conductor.newId },
+      dispatch: (input) => dispatcher.dispatch(input),
+    },
+    {
+      taskId: approval!.task_id, approvalId: approval!.approval_id, decision,
+      decidingPrincipal: { principalId: ownerPrincipalId, kind: "user", nodeId }, seenOperationDigest: approval!.operation_digest,
+    },
+  );
+}
+
 const said = () => messagesSince(services.runtime.db, conversationId, 0)
   .filter((message) => message.role === "assistant").map((message) => JSON.stringify(message.blocks));
 
@@ -394,6 +411,11 @@ it("says a timer that has to be approved is waiting, not running", async () => {
   expect(said()[0]).toContain("waiting for your approval in the inbox");
   const notices = allRows<{ body: string }>(services.runtime.db, "SELECT body FROM notifications WHERE source_kind = 'automation'");
   expect(notices.map((row) => row.body).join("\n")).not.toContain("is running on this machine");
+
+  decide("denied");
+  automation.tick();
+  const after = allRows<{ body: string }>(services.runtime.db, "SELECT body FROM notifications WHERE source_kind = 'automation'");
+  expect(after).toEqual([{ body: expect.stringContaining("you said no") }]);
 });
 
 it("takes a provider key kept only in models.json, as chat and signal routines do", async () => {
@@ -416,20 +438,10 @@ it("takes a provider key kept only in models.json, as chat and signal routines d
   await shutdown();
   await boot({ CC_MODEL_PROVIDER: "homelab", CC_MODEL_ID: "small", PI_CODING_AGENT_DIR: agentDir });
   expect((await services.loadProjectWorkPack({ timeoutMs: 60_000 })).ran).toBe(true);
-  const { db, identity: { nodeId, ownerPrincipalId } } = services.runtime;
-  const [approval] = allRows<{ approval_id: string; task_id: string; operation_digest: string }>(db,
-    "SELECT approval_id, task_id, operation_digest FROM approvals WHERE decision = 'pending'");
-  const decided = decideTaskApprovalForNode(
-    {
-      coordination: { db, nodeId, now: () => services.conductor.now(), newId: services.conductor.newId },
-      dispatch: (input) => dispatcher.dispatch(input),
-    },
-    {
-      taskId: approval!.task_id, approvalId: approval!.approval_id, decision: "granted",
-      decidingPrincipal: { principalId: ownerPrincipalId, kind: "user", nodeId }, seenOperationDigest: approval!.operation_digest,
-    },
-  );
-  expect(decided).toMatchObject({ ok: true, redispatched: true });
+  expect(decide("granted")).toMatchObject({ ok: true, redispatched: true });
+  automation.tick();
+  expect(allRows(services.runtime.db, "SELECT body FROM notifications WHERE source_kind = 'automation'"))
+    .toEqual([{ body: expect.not.stringContaining("waiting for your approval") }]);
   expect(await dispatcher.drain(60_000)).toBe(true);
   // The provider at that address refuses the connection; what matters is that the run got as far as a worker.
   expect(said().join("\n")).not.toContain("check the timer");
@@ -453,4 +465,53 @@ it("names the missing folder, and moves the inbox notice on to the reason that h
   expect(pendingRuns(services.conductor)).toMatchObject([{ reason: expect.stringMatching(/provider key/) }]);
   expect(notice()).toEqual([{ body: expect.stringContaining("provider key"), read_at: null }]);
   expect(said()).toHaveLength(1);
+
+  // Muted since: the reason still moves on, and the entry stays read.
+  const { db, identity: { ownerPrincipalId } } = services.runtime;
+  const [row] = allRows<{ notification_id: string }>(db, "SELECT notification_id FROM notifications WHERE source_kind = 'automation'");
+  db.prepare("UPDATE notifications SET read_at = ?").run(now);
+  expect(suppressNoticeKind(db, { principalId: ownerPrincipalId, notificationId: row!.notification_id, suppressionId: "sup_1", at: now }))
+    .toHaveProperty("suppression");
+  renameSync(repository, moved);
+  automation.tick();
+  expect(notice()).toEqual([{ body: expect.stringContaining("folder is accessible"), read_at: now }]);
+  renameSync(moved, repository);
+});
+
+it("asks for no model route while no provider key is held, and keeps the one reason with no worker free", async () => {
+  await shutdown();
+  await boot({ CC_MODEL_PROVIDER: "openai", CC_MODEL_ID: "gpt-4o-mini", PI_CODING_AGENT_DIR: join(dir, "pi") }, 0);
+  expect((await services.loadProjectWorkPack({ timeoutMs: 60_000 })).ran).toBe(true);
+  const route = vi.spyOn(modelTurn!, "workerModel");
+  const reasons: unknown[] = [];
+  for (let tick = 0; tick < 3; tick += 1) {
+    automation.tick();
+    reasons.push(pendingRuns(services.conductor)[0]?.reason);
+    expect(await dispatcher.drain(30_000)).toBe(true);
+    reasons.push(pendingRuns(services.conductor)[0]?.reason);
+  }
+  expect(route).not.toHaveBeenCalled();
+  expect(new Set(reasons)).toEqual(new Set(["choose a model and configure its provider key for coding tasks"]));
+});
+
+it("knows a key in the model configuration before any route was asked for", async () => {
+  await shutdown();
+  const agentDir = join(dir, "pi");
+  mkdirSync(agentDir, { recursive: true });
+  const env = { CC_MODEL_PROVIDER: "homelab", CC_MODEL_ID: "small", PI_CODING_AGENT_DIR: agentDir };
+  const held = (file: string, content: string) => {
+    writeFileSync(join(agentDir, file), content);
+    return nodeWorkerModel({
+      env, modelTurn: { workerModel: async () => { throw new Error("no route is asked for"); } },
+      candidates: () => [{ provider: "homelab", id: "small" }], storedCredential: () => undefined,
+    }).configuredForAttempt?.();
+  };
+  const models = (apiKey: string) => `{ "providers": { "homelab": { "apiKey": ${JSON.stringify(apiKey)}, } } // local\n }`;
+  expect(held("models.json", models(crypto.randomUUID()))).toBe(true);
+  expect(held("models.json", models("!print-my-key"))).toBe(true);
+  // A worker's environment carries no provider key, so a reference to one resolves to nothing there.
+  expect(held("models.json", models("$HOMELAB_KEY"))).toBe(false);
+  expect(held("models.json", "not json")).toBe(false);
+  expect(held("auth.json", JSON.stringify({ homelab: { type: "oauth", access: "a", refresh: "r", expires: 0 } }))).toBe(true);
+  await boot(env);
 });

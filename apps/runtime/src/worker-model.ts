@@ -1,4 +1,4 @@
-import { keyVariableFor, type ModelCatalogue, workerBudgetFromEnv } from "@clarkcant/pi-adapter";
+import { keyVariableFor, type ModelCatalogue, modelConfigHoldsKey, workerBudgetFromEnv } from "@clarkcant/pi-adapter";
 
 import { toolCallsIn } from "./model-router.ts";
 import { resolveProviderCredential } from "./provider-credential.ts";
@@ -18,15 +18,14 @@ import { MODEL_CONFIG_DIR_VARIABLE } from "./worker-process.ts";
  * counts as "this provider has a key", and the stored one wins when both exist. Neither is ever put into a child's
  * environment; the dispatcher hands it to the worker over stdin. When the node
  * holds neither, the worker's model runtime reads its own configuration directory, which is the directory this node's
- * runtime reads too. A key found there (`models.json`, or a provider sign-in) counts as configured once a route has
- * been asked for.
+ * runtime reads too, so a key found there (`models.json`, or a provider sign-in) counts as configured.
  */
 export function nodeWorkerModel(input: {
   /**
    * Absent on a node with no model; every task it is given is then refused before a worker starts. Its catalogue, when
    * it has one, is what says whether a model can call tools.
    */
-  modelTurn: (Pick<ModelTurn, "workerModel"> & Partial<Pick<ModelTurn, "catalogue" | "providerAuth">>) | undefined;
+  modelTurn: (Pick<ModelTurn, "workerModel"> & Partial<Pick<ModelTurn, "catalogue">>) | undefined;
   /**
    * Every model a worker could be started on: the one the node runs and the enabled profiles of its pool. Absent means
    * nobody said, and whether the node's workers can call tools is then unknown.
@@ -43,22 +42,13 @@ export function nodeWorkerModel(input: {
       stored: input.storedCredential(provider), env: input.env, variables: variable === undefined ? [] : [variable],
     });
   };
-  /** Providers whose key the node does not hold but the model configuration directory does, as last asked. */
-  const inModelConfig = new Set<string>();
-  const readModelConfig = async (provider: string): Promise<void> => {
-    const entries = await input.modelTurn?.providerAuth?.providerAuth().catch(() => undefined);
-    const entry = entries?.find(({ providerId }) => providerId === provider);
-    // `environment` is not counted: a worker's environment carries no provider key.
-    if (entry?.configured && (entry.source === "models_json" || entry.source === "stored")) inModelConfig.add(provider);
-    else inModelConfig.delete(provider);
-  };
   return {
     available: () => input.modelTurn !== undefined,
     // This can justify an attempt, never an assertion that the provider has accepted a credential.
     configuredForAttempt: (launch) => input.modelTurn !== undefined && input.candidates?.().some(({ provider, id }) => {
       if (launch && (launch.model.provider !== provider || launch.model.id !== id || launch.toolCalls === false)) return false;
       const key = credentialFor(provider).value;
-      return (Boolean(key) || inModelConfig.has(provider)) && (!launch || key === launch.credential);
+      return (Boolean(key) || modelConfigHoldsKey(input.env, provider)) && (!launch || key === launch.credential);
     }) === true,
     toolCalls: async (): Promise<boolean | undefined> => {
       const turn = input.modelTurn;
@@ -79,7 +69,6 @@ export function nodeWorkerModel(input: {
       const toolCalls = catalogue === undefined ? undefined : toolCallsIn(catalogue, chosen.provider, chosen.id);
       const key = credentialFor(chosen.provider);
       const credential = key.value;
-      if (credential === undefined) await readModelConfig(chosen.provider);
       const agentDir = nonEmpty(input.env[MODEL_CONFIG_DIR_VARIABLE]);
       const budget = workerBudgetFromEnv(input.env);
       return {

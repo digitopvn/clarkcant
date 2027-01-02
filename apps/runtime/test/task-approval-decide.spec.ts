@@ -687,3 +687,26 @@ describe("the decision and the task move together", () => {
     expect(getTask(node.conductor.db, task.taskId)?.state).toBe("waiting_approval");
   });
 });
+
+describe("saying a run will wait for approval", () => {
+  it("is not said of a routine that is refused for an effect it was not given", () => {
+    node = testNode();
+    const dispatcher = createTaskDispatcher({
+      conductor: node.conductor, projectRoots: () => [], ownedRoots: () => [],
+      ownerPrincipalId: () => PRINCIPAL.principalId, onSettled: () => undefined,
+    });
+    const task = dispatchedTask(node.conductor, node.runtime.identity.nodeId);
+    const asks = (allowedCategories: ["read"] | ["local-write"]) => {
+      // A task's origin is written once when it is created, so the test writes it directly.
+      node!.conductor.db.prepare("UPDATE tasks SET origin = ? WHERE task_id = ?").run(JSON.stringify({
+        kind: "persistent", intentId: "intent_routine", principalId: PRINCIPAL.principalId,
+        triggerSignalId: "sig_routine", allowedCategories,
+      }), task.taskId);
+      return dispatcher.asksBeforeRunning?.({
+        taskId: task.taskId, capabilityRef: CAPABILITY_REF, executionNodeId: node!.runtime.identity.nodeId,
+      });
+    };
+    expect(asks(["read"])).toBe(false);
+    expect(asks(["local-write"])).toBe(true);
+  });
+});
