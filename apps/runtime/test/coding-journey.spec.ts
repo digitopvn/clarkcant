@@ -800,7 +800,8 @@ describe("an improvement the person picked becomes a draft pull request on Clark
     if (process.platform !== "win32") {
       await waitUntil(() => (assistantTexts(conversationId).join("\n").includes("https://github.com/digitopvn/clarkcant/pull/42") ? true : undefined), 20_000, () => assistantTexts(conversationId).join("\n"));
     }
-    // The host's own questions to GitHub come after the worker's one pull request.
+    // The host's own questions to GitHub come after the worker's one pull request, and after the task has settled.
+    await waitUntil(() => (ghCalls().length >= 3 ? true : undefined), 20_000);
     expect(ghCalls().map((call) => call.args.slice(0, 3))).toEqual([["pr", "create", "--draft"], ["api", "repos/digitopvn/clarkcant"], ["pr", "list", "--repo"]]);
     // The title arrived as one word and the description with both sections, through the shell of this platform.
     expect(ghCalls()[0]?.args).toContain("improve the greeting");
