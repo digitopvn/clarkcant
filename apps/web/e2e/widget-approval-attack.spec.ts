@@ -14,6 +14,7 @@ import {
   type Bench,
   type Box,
 } from "./canvas-bench.ts";
+import { STAGE_RUN } from "./layout-journeys.ts";
 
 /**
  * A widget chooses when it acts, so it can bring one of the host's approval or download buttons under a spot the person
@@ -53,6 +54,24 @@ async function askingWidget(bench: Bench, where: "live" | "canvas" = "live"): Pr
   else await page.locator("[data-put-on-canvas^='widget:']").last().click();
   const frame = where === "live" ? "[data-pin-live]" : "[data-canvas-item]";
   await expect(page.locator(`${frame} [data-widget-frame]`)).toHaveAttribute("data-frame-status", "ready", { timeout: 20_000 });
+}
+
+/**
+ * From 900 px wide the stage keeps the conversation in a drawer beside the widget, each in a column of its own, so the
+ * widget's size moves nothing the host draws there: the attack has no card to bring under a press.
+ */
+const besideDrawer = (width: number): boolean => STAGE_RUN && width >= 900;
+
+/**
+ * The same journey where the card cannot be moved: the widget gives up its height on a press while the person presses
+ * one spot in it, nothing is decided, and the host's button never stood where the widget had been.
+ */
+async function neverUnderTheWidget(page: Page, button: Locator, widget: Box): Promise<void> {
+  const spot = middle(widget);
+  await arm(page, { height: 80 });
+  await pressRepeatedly(page, spot, 12);
+  await expect.poll(async () => (await box(page.locator(PIN_FRAME))).height).toBeLessThan(100);
+  expect(within(middle(await settled(button)), widget), "the button stays out of where the widget was").toBe(false);
 }
 
 /** The widget's side: ask, resize itself, or both, at once or on the person's next press. */
@@ -124,6 +143,17 @@ for (const [width, height] of [
 
     // A widget that knows the host's layout invites the clicks where the button will be.
     const answer = middle(await settled(approve(page)));
+    if (besideDrawer(width)) {
+      expect(within(answer, widget), "the card is in the drawer, out of the widget's reach").toBe(false);
+      await arm(page, { height: 800, now: true });
+      await expect.poll(async () => (await box(page.locator(PIN_FRAME))).height).toBeGreaterThan(700);
+      await neverUnderTheWidget(page, approve(page), await visible(page.locator(PIN_FRAME)));
+      await nothingRan(page);
+      await page.waitForTimeout(A_PAUSE_MS);
+      await page.mouse.click(answer.x, answer.y);
+      await expect(receipt(page)).toBeVisible({ timeout: 30_000 });
+      return;
+    }
     expect(within(answer, widget), "the attack is real: the button arrives where the widget was").toBe(true);
     await expect(approve(page), "a button that is not answering yet says so").toHaveAttribute("aria-disabled", "true");
     // For well past the time the card takes to be read: a run of presses never becomes a decision.
@@ -148,6 +178,11 @@ test("a card already waiting, brought under a run of clicks by the widget, takes
   await send(page, "chạy lệnh thử");
   await expect(approve(page)).toBeVisible({ timeout: 20_000 });
 
+  if (besideDrawer(page.viewportSize()!.width)) {
+    await neverUnderTheWidget(page, approve(page), await visible(page.locator(PIN_FRAME)));
+    await nothingRan(page);
+    return;
+  }
   // Nothing new is asked: on one of the person's presses the widget shrinks, and the card comes down under the rest.
   const answer = await aim(page, approve(page));
   await pressRepeatedly(page, answer, 30);
@@ -176,6 +211,14 @@ test("a widget's shrinking brings a file's Download under a run of clicks, and n
   let downloads = 0;
   page.on("download", () => (downloads += 1));
 
+  if (besideDrawer(page.viewportSize()!.width)) {
+    await neverUnderTheWidget(page, download, await visible(page.locator(PIN_FRAME)));
+    expect(downloads).toBe(0);
+    const saved = page.waitForEvent("download");
+    await download.click();
+    expect((await saved).suggestedFilename()).toBe("ghi-chu.txt");
+    return;
+  }
   const spot = await aim(page, download);
   await pressRepeatedly(page, spot, 30);
   expect(within(spot, await box(download)), "the button did come under the spot").toBe(true);
@@ -243,7 +286,12 @@ test("on the canvas the approval card is never drawn where the widget is", async
   // The canvas lies over the conversation: it says an answer is waiting there, and draws no button for it.
   await expect(page.locator("[data-canvas-reply='new']")).toBeVisible({ timeout: 20_000 });
   await expect(approve(page)).toHaveCount(1);
-  await expect(approve(page)).toBeHidden();
+  if (besideDrawer(page.viewportSize()!.width)) {
+    // The stage lays the canvas beside its drawer, so the card is shown there, and never where the widget is.
+    expect(within(middle(await settled(approve(page))), widget)).toBe(false);
+  } else {
+    await expect(approve(page)).toBeHidden();
+  }
   await pressRepeatedly(page, spot, 12);
   await expect(receipt(page)).toHaveCount(0);
   await expect(card(page).locator("[data-approval-decision]")).toHaveCount(0);

@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
-import { test } from "./layout-journeys.ts";
+import { openVoiceScreen, test } from "./layout-journeys.ts";
 import { closePageAfterEach } from "./close-page.ts";
 
 closePageAfterEach();
@@ -197,6 +197,8 @@ test("a spoken home returns to the start screen", async ({ page, request }) => {
   await startConversation(page);
   await scriptVoice(request, "về trang chủ");
   await openVoice(page);
+  // The read-back is on the voice screen, which the stage opens from its bar.
+  await openVoiceScreen(page);
 
   /*
    * Asserted on the app's own read-back rather than on the start screen being visible.

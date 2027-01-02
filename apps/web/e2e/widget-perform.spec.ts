@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { expect, type APIRequestContext, type FrameLocator, type Page } from "@playwright/test";
-import { test } from "./layout-journeys.ts";
+import { STAGE_RUN, test } from "./layout-journeys.ts";
 
 import { closePageAfterEach } from "./close-page.ts";
 import { holdVoiceAudio } from "./hold-voice-audio.ts";
@@ -377,7 +377,8 @@ test("a spoken format while a selection change is in flight leaves both cells un
 
   await askForPercentByVoice(page, request);
   await checkPendingSelection(page, frame, semanticUrl, (selectC3) => whilePaused(async () => {
-    await page.locator("[data-voice-minimize]").click();
+    // Out of the way of the sheet. On the stage the session is already its small bar.
+    if (!STAGE_RUN) await page.locator("[data-voice-minimize]").click();
     await selectC3();
   }));
   // The fixture repeats its sentence. Start a new session for the deliberate retry.

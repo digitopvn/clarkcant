@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
-import { test } from "./layout-journeys.ts";
+import { openVoiceScreen, test } from "./layout-journeys.ts";
 import { closePageAfterEach } from "./close-page.ts";
 
 closePageAfterEach();
@@ -122,6 +122,8 @@ test("a spoken sentence the registry does not match reaches control_app, with th
 
   await scriptVoice(request, AGENT_HOME_SENTENCE);
   await openVoice(page);
+  // The read-back is on the voice screen, which the stage opens from its bar.
+  await openVoiceScreen(page);
 
   /*
    * The decision reaches the page over the same `{type: "app-intent"}` wire frame a deterministic spoken
