@@ -64,10 +64,10 @@ export async function gateVoice(page: Page, node = () => ({ origin: GATEWAY, tok
   };
 }
 
-export async function openOrb(page: Page): Promise<void> {
+export async function openOrb(page: Page, { expand = true }: { expand?: boolean } = {}): Promise<void> {
   await page.locator('button[data-voice-open="true"]').click();
   await expect(page.locator('[data-voice-state="listening"]')).toBeVisible({ timeout: 15_000 });
-  await openVoiceScreen(page);
+  if (expand) await openVoiceScreen(page);
 }
 
 export const orb = (page: Page) => page.locator(".cc-voice-scrim");

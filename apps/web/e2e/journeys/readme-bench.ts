@@ -200,7 +200,9 @@ export async function openReadmeBench(browser: Browser, { pages = PAGES, readme 
       say: async (words: string, about?: "the chosen files"): Promise<void> => {
         // The next call hears the words. Talking about the files is a call of its own, begun from the Orb.
         if (!about) await voice.script(words);
-        await openOrb(client);
+        // With pictures on screen the session opens as a bar on either layout, so that they stay in sight. Opening the
+        // screen over them drops what "that picture" means, so the bar is left as it is.
+        await openOrb(client, { expand: false });
         if (about) {
           await voice.script(words);
           await client.locator("[data-tray-talk]").click();
