@@ -1,4 +1,4 @@
-import { keyVariableFor, type ModelCatalogue, workerBudgetFromEnv } from "@clarkcant/pi-adapter";
+import { keyVariableFor, type ModelCatalogue, modelConfigHoldsKey, workerBudgetFromEnv } from "@clarkcant/pi-adapter";
 
 import { toolCallsIn } from "./model-router.ts";
 import { resolveProviderCredential } from "./provider-credential.ts";
@@ -18,7 +18,7 @@ import { MODEL_CONFIG_DIR_VARIABLE } from "./worker-process.ts";
  * counts as "this provider has a key", and the stored one wins when both exist. Neither is ever put into a child's
  * environment; the dispatcher hands it to the worker over stdin. When the node
  * holds neither, the worker's model runtime reads its own configuration directory, which is the directory this node's
- * runtime reads too.
+ * runtime reads too, so a key found there (`models.json`, or a provider sign-in) counts as configured.
  */
 export function nodeWorkerModel(input: {
   /**
@@ -48,7 +48,7 @@ export function nodeWorkerModel(input: {
     configuredForAttempt: (launch) => input.modelTurn !== undefined && input.candidates?.().some(({ provider, id }) => {
       if (launch && (launch.model.provider !== provider || launch.model.id !== id || launch.toolCalls === false)) return false;
       const key = credentialFor(provider).value;
-      return Boolean(key) && (!launch || key === launch.credential);
+      return (Boolean(key) || modelConfigHoldsKey(input.env, provider)) && (!launch || key === launch.credential);
     }) === true,
     toolCalls: async (): Promise<boolean | undefined> => {
       const turn = input.modelTurn;

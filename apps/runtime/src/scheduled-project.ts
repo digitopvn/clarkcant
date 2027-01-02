@@ -23,6 +23,8 @@ export function scheduledProjectWait(
   try {
     const owner = deps.ownerPrincipalId?.();
     const path = owner && scheduledProjectScope(conductor, task, owner, phase);
+    // A folder that went away fails the scope check too; naming it is what the owner can act on.
+    if (!path && repositoryGone(task)) return "project";
     if (!owner || !path || !projects || !deps.worktreesDir || !deps.allowedDataClasses) return "scope";
     const policy = readExecutionPolicy(conductor, owner);
     const operationDigest = `sha256:task-effect:${task.taskId}:${CONTROLLED_CODE_TASK.ref}`;
@@ -47,6 +49,11 @@ export function scheduledProjectWait(
   } catch {
     return "scope";
   }
+}
+
+function repositoryGone(task: TaskRecord): boolean {
+  return task.resources?.some((resource) => resource.kind === "repository" &&
+    !lstatSync(join(resource.path, ".git"), { throwIfNoEntry: false })?.isDirectory()) === true;
 }
 
 export function isScheduledProject(deps: TaskDispatcherDeps, task: TaskRecord): boolean {

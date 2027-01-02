@@ -464,6 +464,47 @@ export function dismissNotificationByKey(db: Database, input: { principalId: str
   return Number(result.changes) > 0;
 }
 
+/** The keys of the notices still in the inbox that end with `suffix`. */
+export function notificationKeysEndingWith(db: Database, principalId: string, suffix: string): string[] {
+  return allRows<{ dedup_key: string }>(
+    db,
+    "SELECT dedup_key FROM notifications WHERE principal_id = ? AND dismissed_at IS NULL AND substr(dedup_key, -length(?)) = ?",
+    principalId,
+    suffix,
+    suffix,
+  ).map((row) => row.dedup_key);
+}
+
+/**
+ * Say what is true now on a notice still in the inbox, for a producer whose one notice describes a wait that can change
+ * its reason. `unread` puts it back in front of the person when the new reason is theirs to act on, unless they muted
+ * this kind of notice. A dismissed notice stays dismissed, and the same body changes nothing.
+ */
+export function rewriteNotificationByKey(
+  db: Database,
+  input: { principalId: string; dedupKey: string; body: string; unread: boolean },
+): boolean {
+  const body = clean(input.body, NOTICE_BODY_MAX);
+  const dedupKey = input.dedupKey.slice(0, 300);
+  const row = oneRow<NotificationRow>(
+    db,
+    `SELECT ${NOTIFICATION_COLUMNS} FROM notifications WHERE principal_id = ? AND dedup_key = ? AND dismissed_at IS NULL`,
+    input.principalId,
+    dedupKey,
+  );
+  if (row === undefined) return false;
+  const notice = noticeFromRow(row, currentInstant());
+  const muted = noticeKindQuietable(notice) &&
+    findNoticeSuppression(db, input.principalId, noticeSuppressionKey(notice)) !== undefined;
+  const result = db
+    .prepare(
+      `UPDATE notifications SET body = ?, read_at = CASE WHEN ? THEN NULL ELSE read_at END
+        WHERE principal_id = ? AND dedup_key = ? AND dismissed_at IS NULL AND body IS NOT ?`,
+    )
+    .run(body, input.unread && !muted ? 1 : 0, input.principalId, dedupKey, body);
+  return Number(result.changes) > 0;
+}
+
 /**
  * The key of the newest notice (dismissed or not) whose key starts with `dedupKeyPrefix`, by insertion: how a producer
  * that keys one story by a family of keys finds where the story got to. Read as a range of the dedup index, like the

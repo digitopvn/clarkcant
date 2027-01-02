@@ -18,6 +18,7 @@ import type {
   TaskId,
   TaskRecord,
   TaskResource,
+  ExecutionPolicyConfig,
 } from "@clarkcant/contracts";
 import {
   DEFAULT_ALLOWED_DATA_CLASSES,
@@ -484,6 +485,8 @@ const FOLLOW_EVERY_MS = 10 * 60_000;
 const FOLLOWED_FOR_MS = 14 * 86_400_000;
 
 export interface TaskDispatcher {
+  /** Whether starting this task will wait for the person's approval, by the same policy question dispatch asks. */
+  asksBeforeRunning?: (input: { taskId: string; capabilityRef: string; executionNodeId: string }) => boolean;
   /** Evaluate a local scheduled project before consuming its pending run. */
   scheduledProjectWait?: (task: TaskRecord, resume?: () => void) => ScheduledWait | "checking" | undefined;
   /**
@@ -587,6 +590,18 @@ export interface QueuedRun {
    * through every other check the gate applies, deny included.
    */
   authorizedByApprovalId?: string;
+}
+
+const taskEffectDigest = (taskId: string, capabilityRef: string): string => `sha256:task-effect:${taskId}:${capabilityRef}`;
+
+/** What the policy says about starting a task's worker. `intent` is whose the task carries out, from why it was created. */
+function dispatchPolicy(
+  policy: ExecutionPolicyConfig, category: EffectCategory, operationDigest: string, scheduled: boolean,
+  intent: ReturnType<typeof executionIntentOf>,
+): PolicyDecision {
+  return scheduled
+    ? decideScheduledEdit(policy, operationDigest)
+    : decideExecution({ policy, action: { kind: "effect", category, operationDigest }, intent });
 }
 
 /** A missing route or an unreadable capability must never turn this edit into an unscoped worker run. */
@@ -1376,7 +1391,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       if (descriptor !== undefined && descriptor.effectCategory !== "read") {
         const principalId = deps.ownerPrincipalId();
         const policy = readExecutionPolicy({ db: deps.conductor.db, now: at }, principalId);
-        const operationDigest = `sha256:task-effect:${job.taskId}:${job.capabilityRef}`;
+        const operationDigest = taskEffectDigest(job.taskId, job.capabilityRef);
         const coordination = { db: deps.conductor.db, nodeId: deps.conductor.nodeId, now: at, newId: deps.conductor.newId };
 
         /*
@@ -1386,13 +1401,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
          * before the user tightened their policy would still wave a later run through it. Calling it here,
          * unconditionally, is what makes `deny` win over any grant this task ever collected.
          */
-        const policyDecision: PolicyDecision = scheduled ? decideScheduledEdit(policy, operationDigest) : decideExecution({
-          policy,
-          action: { kind: "effect", category: descriptor.effectCategory, operationDigest },
-          // Whose intent the task carries out, from why it was created: a person asking in the conversation, an
-          // automation acting for the effects it was given, or the node's own work, which nobody asked for.
-          intent,
-        });
+        const policyDecision = dispatchPolicy(policy, descriptor.effectCategory, operationDigest, scheduled, intent);
 
         if (policyDecision.kind === "deny") {
           freeLease();
@@ -2633,6 +2642,31 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     ...(deps.scheduledProjects ? {
       scheduledProjectWait: localWait,
     } : {}),
+    asksBeforeRunning({ taskId, capabilityRef, executionNodeId }) {
+      try {
+        const { db, nodeId, newId } = deps.conductor;
+        const task = getTask(db, taskId);
+        const principalId = deps.ownerPrincipalId?.();
+        const descriptor = getCapability(deps.conductor, capabilityRef as CapabilityRef, executionNodeId);
+        if (!task || !principalId || !descriptor || descriptor.effectCategory === "read") return false;
+        const scheduled = isScheduledProject(deps, task);
+        // A routine on the built-in worker is refused where it would be asked, so it never waits.
+        if (!scheduled && task.origin?.kind === "persistent" && descriptor.readiness.authorized !== true) return false;
+        const intent = executionIntentOf(task.origin);
+        // Nor does one refused for an effect it was not given.
+        if (!scheduled && task.origin?.kind === "persistent" && !intentCovers(intent, descriptor.effectCategory)) return false;
+        const digest = taskEffectDigest(taskId, capabilityRef);
+        const decision = dispatchPolicy(
+          readExecutionPolicy({ db, now: at }, principalId), descriptor.effectCategory, digest, scheduled,
+          intent,
+        );
+        return decision.kind === "ask" &&
+          !authorizingGrant(db, { db, nodeId, now: at, newId }, { taskId }, digest);
+      } catch {
+        // Unknown is not "will ask": the dispatcher reports what actually happens.
+        return false;
+      }
+    },
     builtInWorkerReady(capabilityRef) {
       if (!deps.conductor.db.isOpen || deps.workerModel?.available() !== true) return false;
       if (capabilityRef !== READ_FILE_QUESTION.ref && capabilityRef !== CONTROLLED_CODE_TASK.ref) return false;

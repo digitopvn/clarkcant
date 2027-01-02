@@ -79,8 +79,10 @@ const suite = {
 
 async function use(times: number, from = 0): Promise<void> {
   for (let index = from; index < from + times; index++) {
-    skillUse(services, ["review-pr"], `msg_${String(index)}`)();
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    const ref = `msg_${String(index)}`;
+    skillUse(services, ["review-pr"], ref)();
+    // The use is recorded after the served text has been read back, which a slow disk can make take a while.
+    await expect.poll(() => services.runtime.db.prepare("SELECT 1 FROM skill_outcomes WHERE ref = ?").get(ref), { timeout: 10_000 }).toBeDefined();
   }
 }
 

@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 
-import type { Instant, IntentRun, NoticeSubject, PersistentIntent, Signal } from "@clarkcant/contracts";
+import { type Instant, type IntentRun, isTerminal, type NoticeSubject, type PersistentIntent, type Signal } from "@clarkcant/contracts";
 import {
   fireDueTimers,
   matchDueSignals,
@@ -11,7 +11,8 @@ import {
 } from "@clarkcant/core";
 import { GITHUB_PROVIDER, githubRepositoryFromRemote, remoteMatchesRepository, webhookSourceOfTopic } from "@clarkcant/signal-sources";
 import {
-  getIntentRunByTask, getPersistentIntent, getSignalDelivery, getTask, nextTimerFireAfter, setIntentRunState,
+  getIntentRunByTask, getPersistentIntent, getSignalDelivery, getTask, nextTimerFireAfter, notificationKeysEndingWith, oneRow,
+  rewriteNotificationByKey, setIntentRunState,
 } from "@clarkcant/storage";
 
 import { stopHolding } from "./application/emergency-stop.ts";
@@ -125,6 +126,9 @@ export function readOriginRemote(path: string): string | undefined {
     return undefined;
   }
 }
+
+/** Ends the key of an inbox entry that says its run is waiting for approval. */
+const ASKING = ":approval";
 
 /**
  * Why a run must not start in the repositories it was given, or nothing.
@@ -385,7 +389,16 @@ export function startAutomationService(
         const why = wait ? words.scheduledWait[wait] : words.waitingForCapability;
         // Keep the current reason available through list_automations without repeating the initial notice.
         if (!prepared.newlyParked && (!wait || run.reason)) {
-          if (wait && run.reason !== why) setIntentRunState(deps.db, run.runId, "pending", now(), why);
+          if (wait && run.reason !== why) {
+            setIntentRunState(deps.db, run.runId, "pending", now(), why);
+            // Not said again in the conversation; the inbox entry moves on to the reason that holds now.
+            rewriteNotificationByKey(deps.db, {
+              principalId: services.runtime.identity.ownerPrincipalId,
+              dedupKey: `automation:${run.runId}:waiting`,
+              body: words.parked(prepared.intent.summary, because, why),
+              unread: wait !== "busy" && wait !== "loading",
+            });
+          }
           return;
         }
         const text = words.parked(prepared.intent.summary, because, why);
@@ -411,7 +424,14 @@ export function startAutomationService(
         // the inbox as well, because nobody asked for it just now: work that starts on its own is something to find.
         const { identity: { nodeId } } = services.runtime;
         const elsewhere = prepared.executionNodeId === nodeId ? undefined : peerName(deps.db, prepared.executionNodeId, ownerHostText(services.runtime));
-        const text = words.started(prepared.intent.summary, because, elsewhere);
+        const asksFirst = elsewhere === undefined && services.taskDispatch?.asksBeforeRunning?.({
+          taskId: prepared.taskId,
+          capabilityRef: prepared.capabilityRef,
+          executionNodeId: prepared.executionNodeId,
+        }) === true;
+        const text = asksFirst
+          ? words.startedAsking(prepared.intent.summary, because)
+          : words.started(prepared.intent.summary, because, elsewhere);
         say(prepared.intent.conversationId, text);
         if (!inboxQuiet(prepared.intent, "succeeded")) {
           tryRecordNodeNotice(services, {
@@ -422,7 +442,8 @@ export function startAutomationService(
             body: text,
             conversationId: prepared.intent.conversationId,
             subject: automationSubject(prepared.intent, prepared.taskId),
-            dedupKey: `automation:${run.runId}`,
+            // Its own key while it asks, so that the entry can be found and brought up to date once answered.
+            dedupKey: asksFirst ? `automation:${run.runId}${ASKING}` : `automation:${run.runId}`,
             at: now(),
           });
         }
@@ -502,6 +523,33 @@ export function startAutomationService(
     }
   };
 
+  /** An entry that said a run was waiting for approval says what became of it, once it no longer waits. */
+  const followApprovals = (): void => {
+    const principalId = services.runtime.identity.ownerPrincipalId;
+    try {
+      for (const dedupKey of notificationKeysEndingWith(deps.db, principalId, ASKING)) {
+        const runId = dedupKey.slice("automation:".length, -ASKING.length);
+        const run = oneRow<{ task_id: string; intent_id: string }>(
+          deps.db, "SELECT task_id, intent_id FROM intent_runs WHERE run_id = ?", runId);
+        const task = run && getTask(deps.db, run.task_id);
+        const intent = run && getPersistentIntent(deps.db, run.intent_id);
+        if (!task || !intent) continue;
+        const decision = oneRow<{ decision: string }>(
+          // The first question of a task is the one asked before it runs; a later one belongs to a step inside the run.
+          deps.db, "SELECT decision FROM approvals WHERE task_id = ? ORDER BY rowid ASC LIMIT 1", task.taskId)?.decision;
+        const answer = decision === "granted" || decision === "denied" || decision === "expired" ? decision : undefined;
+        // A task still on its way to the question has no answer and has not ended.
+        if (answer === undefined && !isTerminal(task.state)) continue;
+        rewriteNotificationByKey(deps.db, {
+          principalId, dedupKey, unread: false,
+          body: ownerHostText(services.runtime).automation.approvalAnswered(intent.summary, answer ?? "none"),
+        });
+      }
+    } catch (cause) {
+      process.stderr.write(`automation: could not follow approvals (${cause instanceof Error ? cause.message : String(cause)})\n`);
+    }
+  };
+
   // One pass at a time: a slow channel never stacks passes, and what it did not reach is found by the next tick.
   let delivering: Promise<void> | undefined;
   const deliver = (): void => {
@@ -519,6 +567,7 @@ export function startAutomationService(
     kicked = false;
     poll();
     runLocal();
+    followApprovals();
     deliver();
   };
 

@@ -182,6 +182,10 @@ export interface HostText {
     notGitHubRemote: string;
     /** Why a run for another node is refused: no live grant lets that node run it. */
     noLiveGrant: (machine: string) => string;
+    /** A run on this machine that will ask for approval before anything happens. */
+    startedAsking: (summary: string, because: string) => string;
+    /** Once that approval is no longer pending. */
+    approvalAnswered: (summary: string, answer: "granted" | "denied" | "expired" | "none") => string;
     /** `peer` names the machine its work runs on, when that is not this one. */
     started: (summary: string, because: string, peer?: string) => string;
     deadSignalTitle: string;
@@ -858,6 +862,15 @@ const VI: HostText = {
     wrongClone: (path, where, expected) => `${path} là bản sao của ${where}, không phải ${expected}`,
     notGitHubRemote: "một địa chỉ không phải kho mã trên GitHub",
     noLiveGrant: (machine) => `không còn quyền nào đang hiệu lực cho phép ${machine} chạy việc này; hãy nhờ Clark thiết lập lại`,
+    approvalAnswered: (summary, answer) =>
+      `Việc tự động "${summary}": ${{
+        granted: "bạn đã duyệt lượt chạy này; kết quả sẽ được báo riêng.",
+        denied: "bạn đã từ chối, nên lượt này không chạy.",
+        expired: "yêu cầu duyệt đã hết hạn, nên lượt này không chạy.",
+        none: "lượt này không còn chờ bạn duyệt.",
+      }[answer]}`,
+    startedAsking: (summary, because) =>
+      `Việc tự động "${summary}" đã khớp ${because}, nhưng chưa chạy: đang chờ bạn duyệt trong hộp thư.`,
     started: (summary, because, peer) =>
       `Việc tự động "${summary}" bắt đầu vì ${because} và đang chạy trên ${peer ?? "máy này"}.`,
     deadSignalTitle: "Có một sự kiện không xử lý được",
@@ -1484,6 +1497,15 @@ const EN: HostText = {
     wrongClone: (path, where, expected) => `${path} is a clone of ${where}, not ${expected}`,
     notGitHubRemote: "a remote that is not a GitHub repository",
     noLiveGrant: (machine) => `no live grant lets ${machine} run it any more; ask Clark to set it up again`,
+    approvalAnswered: (summary, answer) =>
+      `The automation "${summary}": ${{
+        granted: "you approved this run; its result is reported separately.",
+        denied: "you said no, so this run did not happen.",
+        expired: "the approval request expired, so this run did not happen.",
+        none: "this run is no longer waiting for your approval.",
+      }[answer]}`,
+    startedAsking: (summary, because) =>
+      `The automation "${summary}" matched ${because}, but is not running yet: it is waiting for your approval in the inbox.`,
     started: (summary, because, peer) =>
       `The automation "${summary}" started because of ${because} and is running on ${peer ?? "this machine"}.`,
     deadSignalTitle: "An event could not be handled",

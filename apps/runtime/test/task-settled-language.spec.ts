@@ -408,3 +408,47 @@ describe("a settled task, as its owner is told it", () => {
     }
   });
 });
+
+describe("what a run's own tools reported, as its owner reads it", () => {
+  const notAccepted = (runSummary: string): TaskSettleReason => ({ code: "not-accepted", gate: { kind: "nothing-verified" }, runSummary });
+  const CASES: Array<[string, string, string]> = [
+    ["capability_1 reported: No notes yet.", "công cụ trả về “No notes yet.”", "the tool returned “No notes yet.”"],
+    ["write_project_file failed: tool reported an error", "một bước không làm được: công cụ báo lỗi", "a step did not work: the tool reported an error"],
+    ["run_command failed: exit 3", "một bước không làm được: “exit 3”", "a step did not work: “exit 3”"],
+    [
+      "read_project_file found nothing, and nothing was verified afterwards: no such file",
+      "không tìm thấy gì và sau đó chưa xác minh được gì: “no such file”",
+      "it found nothing, and nothing was verified afterwards: “no such file”",
+    ],
+    [
+      "capability_2 reported secret data, withheld from the model",
+      "kết quả mang dữ liệu secret nên không được đưa cho mô hình",
+      "the result carried secret data, so it was withheld from the model",
+    ],
+    [
+      "run_command reported: ok (succeeded after 2 earlier failed attempts)",
+      "công cụ trả về “ok” (làm được sau 2 lần không thành công)",
+      "the tool returned “ok” (worked after 2 failed attempts)",
+    ],
+    [
+      "the model answered without using any of its tools (capability_1), so nothing was done; this is not a result, and the model may not be able to call tools",
+      "mô hình trả lời mà không dùng công cụ nào, nên chưa làm được gì; có thể mô hình này không gọi được công cụ",
+      "the model answered without using any of its tools, so nothing was done; it may not be able to call tools",
+    ],
+  ];
+
+  it("words the worker's line without its internal tool names, in both languages", () => {
+    for (const [summary, vi, en] of CASES) {
+      expect(taskSettledText({ message: summary }, "vi")).toBe(vi);
+      expect(taskSettledText({ message: summary }, "en")).toBe(en);
+      const refused = taskSettledText({ message: summary, reason: notAccepted(summary) }, "vi");
+      expect(refused).toBe(`lần chạy báo: ${vi} — đã có bằng chứng nhưng chưa có gì được xác minh, nên kết quả được báo là chưa xác minh chứ không phải thành công`);
+    }
+  });
+
+  it("leaves words it did not write as they are", () => {
+    for (const words of ["Đã sửa xong README.", "I reported: the build passed.", "the host could not check"]) {
+      expect(taskSettledText({ message: words }, "vi")).toBe(words);
+    }
+  });
+});
