@@ -127,10 +127,16 @@ async function nothingRan(page: Page): Promise<void> {
   await expect(receipt(page)).toHaveCount(0);
 }
 
-for (const [width, height] of [
+/**
+ * A wide window, where the stage's drawer keeps the card out of a widget's reach and the classic layout does not, and a
+ * narrow one, where the drawer is the screen and a widget's size moves what stands under it.
+ */
+const BOTH_WIDTHS = [
   [1440, 900],
   [390, 844],
-] as const) {
+] as const;
+
+for (const [width, height] of BOTH_WIDTHS) {
   test(`at ${String(width)}px, clicks on one spot in a widget do not approve the card its shrinking brings there`, async ({ bench }, info) => {
     const { page } = bench;
     await page.setViewportSize({ width, height });
@@ -168,15 +174,6 @@ for (const [width, height] of [
     await expect(receipt(page)).toBeVisible({ timeout: 30_000 });
   });
 }
-
-/**
- * A wide window, where the stage's drawer keeps the card out of a widget's reach, and a narrow one, where the drawer is
- * the screen and a widget's size moves what stands under it.
- */
-const BOTH_WIDTHS = [
-  [1280, 720],
-  [390, 844],
-] as const;
 
 for (const [width, height] of BOTH_WIDTHS) test(`at ${String(width)}px, a card already waiting, brought under a run of clicks by the widget, takes none of them`, async ({ bench }) => {
   const { page } = bench;
