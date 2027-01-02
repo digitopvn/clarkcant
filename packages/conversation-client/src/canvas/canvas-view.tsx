@@ -288,7 +288,7 @@ function OpenCanvas({ controller, clientId, home, composerWrap, voiceOpen, reply
       // It is only drawn there again once the canvas has let go of it.
       requestAnimationFrame(() => {
         const id = CSS.escape(target.instanceId);
-        document.querySelector(`.cc-timeline :is([data-widget-instance="${id}"], [data-on-canvas="${id}"])`)?.scrollIntoView({ block: "center" });
+        document.querySelector(`:is(.cc-timeline, .cc-onstage-result) :is([data-widget-instance="${id}"], [data-on-canvas="${id}"])`)?.scrollIntoView({ block: "center" });
       });
     };
   };

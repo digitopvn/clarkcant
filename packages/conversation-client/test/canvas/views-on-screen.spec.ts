@@ -17,13 +17,18 @@ const OTHER_WIDGET = "[data-widget-instance], [data-live-instance]";
 function page() {
   const listeners = new Map<string, (event: { target: unknown }) => void>();
   const timeline = ["newest"];
+  const lifted: { order: number; widgetInstance: string }[] = [];
+  const widget = (widgetInstance: string) => ({ dataset: { widgetInstance } });
   const root = {
     addEventListener: (type: string, listener: (event: { target: unknown }) => void) => void listeners.set(type, listener),
     removeEventListener: (type: string) => void listeners.delete(type),
-    querySelectorAll: () => timeline.map((widgetInstance) => ({ dataset: { widgetInstance } })),
+    querySelectorAll: (selector: string) =>
+      selector === ".cc-onstage-result"
+        ? lifted.map(({ order, widgetInstance }) => ({ style: { order: String(order) }, querySelectorAll: () => [widget(widgetInstance)] }))
+        : timeline.map(widget),
   };
   const press = (target: unknown) => listeners.get("pointerdown")?.({ target });
-  return { root: root as unknown as Document, press, timeline, listeners };
+  return { root: root as unknown as Document, press, timeline, lifted, listeners };
 }
 
 function view(instanceId: string) {
@@ -63,6 +68,17 @@ describe("the view the person is working in", () => {
     expect(watch.current()).toBeUndefined();
     press(view("tracker").pressed);
     timeline.push("made-since");
+    expect(watch.current()).toBeUndefined();
+  });
+
+  it("is let go for a newer widget the stage holds outside the conversation, by the order the cards were made in", () => {
+    const { root, press, lifted } = page();
+    // The stage's columns are read one after the other, so the card made last is not the last one in the document.
+    lifted.push({ order: 2, widgetInstance: "made-before" });
+    const watch = watchWorkingView(root);
+    press(view("tracker").pressed);
+    expect(watch.current()).toBe("tracker");
+    lifted.unshift({ order: 3, widgetInstance: "made-since" });
     expect(watch.current()).toBeUndefined();
   });
 });

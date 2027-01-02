@@ -67,7 +67,8 @@ export interface Canvas {
 
 /** The size a widget has in the conversation, within what makes a comfortable item. */
 function sizeInChat(instanceId: string): SceneSize | undefined {
-  const box = document.querySelector(`.cc-timeline [data-widget-instance="${CSS.escape(instanceId)}"]`)?.getBoundingClientRect();
+  // In the conversation, or where the stage holds the card once it has taken it out of there.
+  const box = document.querySelector(`:is(.cc-timeline, .cc-onstage-result) [data-widget-instance="${CSS.escape(instanceId)}"]`)?.getBoundingClientRect();
   if (box === undefined || box.width === 0) return undefined;
   const { least, most } = ITEM_SIZE;
   return {
