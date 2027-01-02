@@ -35,6 +35,7 @@ ${S} .cc-onstage-project-pill {
   display: inline-flex; align-items: center; gap: 6px; min-height: 34px; max-width: min(28ch, 100%);
   padding: 0 12px; border-radius: 999px; border: 1px solid var(--cc-border);
   background: var(--cc-stage-surface); color: var(--cc-text); cursor: pointer; font: inherit; font-size: var(--cc-text-label); font-weight: 600;
+  overflow: hidden;
 }
 ${S} .cc-onstage-project-pill span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 ${S} .cc-onstage-project-pill svg { flex: none; color: var(--cc-text-muted); }
@@ -383,15 +384,23 @@ ${S} .cc-onstage-ref-mark {
   ${CLOSED}[data-view="hero"] .cc-onstage-core { margin-top: 0; }
   ${CLOSED}[data-view="hero"] .cc-onstage-status:empty { min-height: 0; }
 }
+/* Short of room beside the project's name: the chat gives up its chord, and the inbox keeps its dot and count. */
+@media (max-width: 799.98px) {
+  ${S} .cc-header-end { gap: var(--cc-space-sm); }
+  ${S} .cc-onstage-chat kbd { display: none; }
+  ${S} .cc-header .cc-inbox-mark > span:not(.cc-dot) {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+}
 @media (max-width: 599px) {
-  ${S} .cc-onstage-model, ${S} .cc-onstage-chat kbd { display: none; }
+  ${S} .cc-onstage-model { display: none; }
   /* The project's name is said, not drawn: the header has no room for it. */
   ${S} .cc-onstage-project { margin-inline-start: 0; }
   ${S} .cc-onstage-project-pill { width: 44px; min-height: 40px; justify-content: center; padding: 0; }
   ${S} .cc-onstage-project-pill > :is(span, svg:last-child) { display: none; }
   ${S} .cc-onstage-popover { position: fixed; top: 60px; left: 12px; }
-  /* The header is short of room: the mark, the inbox and the chat say their names to assistive tech only. */
-  ${S} .cc-header > .cc-brand > span, ${S} .cc-header .cc-inbox-mark > span:not(.cc-dot) {
+  /* The header is shorter of room still: the mark and the chat say their names to assistive tech only too. */
+  ${S} .cc-header > .cc-brand > span {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
   }
   /* Every control keeps a finger's width. What does not fit beside the mark takes a line of its own. */
@@ -440,6 +449,19 @@ ${HELD}[data-stage-chat="closed"] .cc-body > .cc-pin-expanded { flex: 0 1 auto; 
   ${HELD}[data-stage-chat="open"] .cc-composer-wrap { padding-block: 4px; }
   ${HELD}[data-stage-chat="open"] .cc-composer { flex-wrap: nowrap; padding-block: 4px; }
   ${HELD}[data-stage-chat="open"] .cc-composer-field { order: 0; flex-basis: auto; }
+}
+/*
+ * A phone on its side with its keyboard up has barely the header and one line. The closed stage keeps the command bar
+ * and gives the Orb's room away; the open chat gives its heading away, which the header's Chat button already says and
+ * closes, and puts what is typed beside its controls.
+ */
+@media (max-height: 299.98px) {
+  ${CLOSED} .cc-body > .cc-onstage-top { display: none; }
+  ${CLOSED} .cc-composer-wrap { padding-block: 4px; }
+  ${OPEN} .cc-onstage-chat-head { display: none; }
+  ${OPEN} .cc-composer-wrap { padding-block: 4px; }
+  ${OPEN} .cc-composer { flex-wrap: nowrap; padding-block: 4px; }
+  ${OPEN} .cc-composer-field { order: 0; flex-basis: auto; }
 }
 /* A chord is only said to a keyboard that has room for it. */
 @media (max-width: 899.98px), (hover: none) and (pointer: coarse) {

@@ -389,6 +389,34 @@ test.describe("on a phone", () => {
   });
 });
 
+test("between a phone and a desktop the project's name and the header's controls keep clear of each other", async ({ page, request }) => {
+  await page.setViewportSize({ width: 640, height: 800 });
+  await chooseLayout(request, "stage");
+  await openApp(page);
+  await say(page, "hỏi tôi");
+  await expect(page.locator('[data-inbox-mark="waiting"]')).toBeVisible({ timeout: 20_000 });
+  for (const width of [600, 620, 640]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect
+      .poll(async () => {
+        const pill = (await page.locator("[data-stage-project]").boundingBox())!;
+        const status = (await page.locator(".cc-status").boundingBox())!;
+        return { wide: pill.width >= 44, clear: pill.x + pill.width <= status.x };
+      }, { message: `${width}px` })
+      .toEqual({ wide: true, clear: true });
+  }
+});
+
+test("with a sideways phone's keyboard up, the closed stage keeps the command bar on the screen", async ({ page, request }) => {
+  await page.setViewportSize({ width: 740, height: 360 });
+  await chooseLayout(request, "stage");
+  await openApp(page);
+  await page.locator("[data-composer]").fill("một hai ba");
+  // What is left above an open keyboard.
+  await page.setViewportSize({ width: 740, height: 170 });
+  await expect(page.locator("[data-composer]")).toBeInViewport({ ratio: 1 });
+});
+
 for (const [where, size] of [["a card beside the Orb", { width: 1440, height: 900 }], ["a row of the transcript", { width: 1000, height: 800 }]] as const) {
   test(`a question still waiting from an earlier turn stays on the stage as ${where}`, async ({ page, request }) => {
     await page.setViewportSize(size);
