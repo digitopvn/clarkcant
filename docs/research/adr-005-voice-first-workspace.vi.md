@@ -79,7 +79,7 @@ mới bật. Nay nó là mặc định, nên hệ quả ở trên về việc kh
 - Đây là một bố cục, không phải ứng dụng thứ hai. Lịch sử, bản nháp, mục ghim, quyền, việc đang chạy, định dạng widget
   và các hành động có kiểu đều như nhau ở cả hai, và đổi bố cục không chạy lại gì hay cấp thêm quyền nào.
 - Hành trình kiểm tra hành vi phải đúng ở cả hai bố cục. Mặc định bộ kiểm thử trình duyệt chạy chúng trên sân khấu, còn
-  `CC_E2E_LAYOUT=classic` chạy đúng các hành trình đó trên bố cục cổ điển; các hành trình `stage-*.spec.ts` kiểm tra sân
+  `CC_E2E_LAYOUT=classic` chạy đúng các hành trình đó trên bố cục cổ điển (CI chạy lượt này cho thay đổi đang đi vào `main`); các hành trình `stage-*.spec.ts` kiểm tra sân
   khấu khi chat đóng.
 - Việc đổi mặc định không thêm bằng chứng nào về giọng nói thật, thiết bị thật hay các máy độc lập. Các tiêu chí
   nghiệm thu ở trên vẫn còn hiệu lực cho những phần đó.

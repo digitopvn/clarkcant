@@ -77,7 +77,7 @@ updates. [DESIGN.md](../../DESIGN.md) §6.1 says how it behaves.
 - The change is a layout, not a second application. History, drafts, pins, permissions, running work, widget formats
   and the typed actions are the same in both, and changing layout replays nothing and grants nothing.
 - A journey that covers behaviour has to hold in both layouts. The browser suite runs them on the stage by default,
-  and `CC_E2E_LAYOUT=classic` runs the same journeys on the classic layout; the `stage-*.spec.ts` journeys cover the
+  and `CC_E2E_LAYOUT=classic` runs the same journeys on the classic layout, which CI does for changes on their way to `main`; the `stage-*.spec.ts` journeys cover the
   stage with chat closed.
 - The flip does not add evidence for real speech, native devices or independent hosts. The acceptance checks above
   still stand for those.
