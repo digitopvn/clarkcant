@@ -249,6 +249,14 @@ ${VOICE_BAR} .cc-orb-tray-wrap > .cc-desk-panel { background: var(--cc-stage-sur
 ${VOICE_BAR} [data-voice-type-instead] > span:not(.cc-voice-action-icon) {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
 }
+/* What Clark answered is said on the bar itself, as its first line: the voice screen behind it need not be opened. */
+${VOICE_BAR}:has([data-voice-transcript-agent]) { flex-wrap: wrap; border-radius: 28px; padding: 8px 10px; row-gap: 6px; }
+${VOICE_BAR}:has([data-voice-transcript-agent]) .cc-voice-body { display: contents; }
+${VOICE_BAR}:has([data-voice-transcript-agent]) .cc-voice-wave { order: 2; flex: 1 1 0; width: auto; min-width: 0; }
+${VOICE_BAR} .cc-voice-transcript-agent {
+  display: block; visibility: visible; order: -1; flex: 0 0 100%; box-sizing: border-box; max-width: none; margin: 0;
+  max-height: 4.6em; overflow-y: auto; padding: 0 14px; text-align: start; color: var(--cc-text); overflow-wrap: anywhere;
+}
 ${VOICE_BAR} .cc-voice-action { order: 3; flex: none; }
 ${VOICE_BAR} .cc-voice-action-icon { width: 40px; height: 40px; }
 ${VOICE_BAR} [data-voice-mute] { order: 0; }
@@ -257,6 +265,11 @@ ${VOICE_BAR} [data-voice-mute][data-muted="false"]:not(:disabled) .cc-voice-acti
   border-color: transparent; background: var(--cc-stage-primary); color: var(--cc-stage-on-primary); box-shadow: 0 0 0 5px var(--cc-stage-highlight);
 }
 ${VOICE_BAR} .cc-onstage-stop { order: 4; }
+
+/* The bar lies over what is typed. Where it stands taller than that, the conversation ends above it, not under it. */
+${S}:has(.cc-voice-scrim[data-voice-collapsed="true"]) .cc-composer-wrap {
+  display: flex; flex-direction: column; justify-content: flex-end; min-height: var(--cc-stage-voice-room, 0px);
+}
 
 /* Chat open: the transcript and composer become a drawer; the stage keeps the Orb, the newest cards, pins and canvas. */
 ${OPEN} .cc-onstage-chat-head {

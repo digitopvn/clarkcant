@@ -261,6 +261,23 @@ function Stage({ shell, ...props }: StageShellProps & { shell: HTMLDivElement })
     setTargets((current) => ((Object.keys(next) as (keyof Targets)[]).every((key) => current[key] === next[key]) ? current : next));
   });
 
+  // How much of the foot of the window the voice bar takes, for the conversation to end above it.
+  const voiceControls = targets.voiceBar;
+  useLayoutEffect(() => {
+    const bar = voiceControls?.closest<HTMLElement>(".cc-voice");
+    if (bar === null || bar === undefined) return undefined;
+    const measure = (): void => shell.style.setProperty("--cc-stage-voice-room", `${String(Math.ceil(window.innerHeight - bar.getBoundingClientRect().top))}px`);
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(bar);
+    window.addEventListener("resize", measure);
+    return () => {
+      watch.disconnect();
+      window.removeEventListener("resize", measure);
+      shell.style.removeProperty("--cc-stage-voice-room");
+    };
+  }, [shell, voiceControls]);
+
   // Focus goes into the drawer with it, and back to where it was opened from when it closes.
   useEffect(() => {
     if (chatOpen) {
