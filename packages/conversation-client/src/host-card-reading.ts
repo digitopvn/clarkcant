@@ -14,6 +14,8 @@ export const ANSWER_BUTTONS =
 const CARD = "[data-host-card]";
 /** Rounding, and a border, which is not words. */
 const SLACK_PX = 8;
+/** More than a scrollbar coming or going, which is not enough to move a card's words elsewhere. */
+const REFLOW_PX = 24;
 /** How long after a card is first drawn, or the layout around it changes, it is still being put where it can be read. */
 const SETTLE_MS = 1_500;
 /** Kept between the top of the room and the card's own. */
@@ -38,6 +40,9 @@ export interface CardReading {
   /** The person is moving the page themselves: nothing is moved under them. */
   acted(): void;
 }
+
+/** The width a card is laid out at, not the one an entrance scaling it draws. */
+const widthOf = (card: Element): number => (card as HTMLElement).offsetWidth;
 
 function add(seen: [number, number][], from: number, to: number): [number, number][] {
   const merged: [number, number][] = [];
@@ -67,7 +72,7 @@ export function watchCardReading(): CardReading {
     const name = card.getAttribute("data-approval-id") ?? card.getAttribute("data-question-id");
     const before = name === null ? unnamed.get(card) : named.get(name);
     // A card drawn at another width has its words elsewhere: it is read again.
-    if (before !== undefined && Math.abs(before.width - width) <= SLACK_PX) return before;
+    if (before !== undefined && Math.abs(before.width - width) <= REFLOW_PX) return before;
     const next = { width, seen: [], layout: before?.layout ?? "", settling: before?.settling ?? { from: 0, until: 0 }, shown: before?.shown };
     if (name === null) unnamed.set(card, next);
     else named.set(name, next);
@@ -79,7 +84,7 @@ export function watchCardReading(): CardReading {
     const box = card.getBoundingClientRect();
     const height = box.bottom - box.top;
     if (height <= 0) return undefined;
-    const entry = known(card, box.right - box.left);
+    const entry = known(card, widthOf(card));
     const area = document.visibilityState === "visible" && card.checkVisibility?.({ visibilityProperty: true }) !== false ? visibleArea(card) : undefined;
     if (area === undefined || area.right - area.left < box.right - box.left - SLACK_PX) return entry;
     const over = document.elementFromPoint((area.left + area.right) / 2, (area.top + area.bottom) / 2);
@@ -100,7 +105,7 @@ export function watchCardReading(): CardReading {
       const card = button.closest(CARD);
       if (card === null) return;
       const box = card.getBoundingClientRect();
-      const entry = known(card, box.right - box.left);
+      const entry = known(card, widthOf(card));
       const port = scrollingAround(card);
       const now = Date.now();
       // Only what the person or the host changes: the window, and the chat opening or closing. A widget changing its own

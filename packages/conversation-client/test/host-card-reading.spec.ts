@@ -39,6 +39,7 @@ const cardTop = (): number => ABOVE - scrolled;
 const card = {
   parentElement: port,
   getAttribute: (name: string): string | null => (name === "data-approval-id" ? "a1" : null),
+  offsetWidth: WIDTH,
   checkVisibility: () => true,
   contains: () => true,
   closest: () => null,
