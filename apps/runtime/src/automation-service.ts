@@ -535,7 +535,8 @@ export function startAutomationService(
         const intent = run && getPersistentIntent(deps.db, run.intent_id);
         if (!task || !intent) continue;
         const decision = oneRow<{ decision: string }>(
-          deps.db, "SELECT decision FROM approvals WHERE task_id = ? ORDER BY rowid DESC LIMIT 1", task.taskId)?.decision;
+          // The first question of a task is the one asked before it runs; a later one belongs to a step inside the run.
+          deps.db, "SELECT decision FROM approvals WHERE task_id = ? ORDER BY rowid ASC LIMIT 1", task.taskId)?.decision;
         const answer = decision === "granted" || decision === "denied" || decision === "expired" ? decision : undefined;
         // A task still on its way to the question has no answer and has not ended.
         if (answer === undefined && !isTerminal(task.state)) continue;
