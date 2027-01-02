@@ -180,6 +180,23 @@ test.describe("the first run on a node that has been told nothing", () => {
     await expect(modelName(page)).toBeVisible();
   });
 
+  test.describe("on a phone held sideways", () => {
+    // The stage's start screen is what the person meets first, before any chat is opened.
+    test.use({ stageChat: "closed", hasTouch: true, isMobile: true, viewport: { width: 844, height: 390 } });
+
+    for (const size of [{ width: 844, height: 390 }, { width: 667, height: 375 }]) {
+      test(`the card that says a model is missing is in view on load at ${size.width}x${size.height}`, async ({ page }) => {
+        await page.setViewportSize(size);
+        await page.route("**/readiness", (route) => route.fulfill({ json: { model: false, credentials: [] } }));
+        await page.addInitScript(() => localStorage.setItem("cc_onboarded", "1"));
+        await page.goto(`/?token=${token()}&gateway=${encodeURIComponent(GATEWAY)}`);
+        const card = page.locator("[data-needs-model='true']");
+        await expect(card.locator(".cc-setting-label")).toBeInViewport({ ratio: 1, timeout: 20_000 });
+        await expect(card.locator("[data-open-model-settings='true']")).toBeInViewport({ ratio: 1 });
+      });
+    }
+  });
+
   test.describe("under a finger", () => {
     test.use({ hasTouch: true, isMobile: true, viewport: { width: 820, height: 1180 } });
 

@@ -203,6 +203,10 @@ const CARD_READS_MAX = 3;
 
 const NO_MESSAGES: Timeline["messages"] = [];
 
+/** How far down the page an element is laid out, which a transform drawing it elsewhere does not change. */
+const layoutTop = (element: HTMLElement | null): number =>
+  element === null ? 0 : element.offsetTop + layoutTop(element.offsetParent as HTMLElement | null);
+
 export function Conversation({
   client,
   localPhotos,
@@ -652,8 +656,26 @@ export function Conversation({
   useEffect(() => {
     const node = scroller.current;
     if (node === null || !followsBottomNow()) return;
-    scrollAsTranscript(node, { top: node.scrollHeight, behavior: followScrollBehavior(node) });
-  }, [followsBottomNow, live, pendingUser, scroller, timeline, voiceReply]);
+    // The start screen is read rather than followed: with no model yet, the card that says so, and fixes it, stays in
+    // view, the nearest way there and never past its top. The room above it is still being laid out when it arrives, so
+    // it is brought back whenever the room changes.
+    const setup = heroPhase === "shown" && needsModel === true ? node.querySelector<HTMLElement>("[data-needs-model]") : null;
+    if (setup === null) {
+      scrollAsTranscript(node, { top: node.scrollHeight, behavior: followScrollBehavior(node) });
+      return;
+    }
+    const room = new ResizeObserver(() => {
+      if (!followsBottomNow()) return;
+      // Where the card is laid out, not where its entrance is drawing it.
+      const at = layoutTop(setup) - layoutTop(node);
+      const top = Math.min(at, Math.max(node.scrollTop, at + setup.offsetHeight - node.clientHeight));
+      scrollAsTranscript(node, { top, behavior: "instant" });
+    });
+    // Observing reports both once straight away.
+    room.observe(node);
+    room.observe(setup);
+    return () => room.disconnect();
+  }, [followsBottomNow, heroPhase, live, needsModel, pendingUser, scroller, timeline, voiceReply]);
 
   const desktop = useDesktopWindow();
   const askedAbout = screens.asking;
