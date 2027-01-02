@@ -655,15 +655,19 @@ export function Conversation({
   // Both streams follow the same reader's choice. A spoken reply never owns the typed send's busy state.
   useEffect(() => {
     const node = scroller.current;
-    if (node === null || !followsBottomNow()) return;
-    // The start screen is read rather than followed: with no model yet, the card that says so, and fixes it, stays in
-    // view, the nearest way there and never past its top. The room above it is still being laid out when it arrives, so
-    // it is brought back whenever the room changes.
-    const setup = heroPhase === "shown" && needsModel === true ? node.querySelector<HTMLElement>("[data-needs-model]") : null;
-    if (setup === null) {
-      scrollAsTranscript(node, { top: node.scrollHeight, behavior: followScrollBehavior(node) });
-      return;
-    }
+    // The start screen with no model yet keeps the card that says so in view instead (below).
+    if (node === null || !followsBottomNow() || (heroPhase === "shown" && needsModel === true)) return;
+    scrollAsTranscript(node, { top: node.scrollHeight, behavior: followScrollBehavior(node) });
+  }, [followsBottomNow, live, pendingUser, scroller, timeline, voiceReply]);
+
+  // The start screen is read rather than followed: the card that says a model is missing, and fixes it, is in view,
+  // the nearest way there and never past its top. The room above it is still being laid out when it arrives, so it is
+  // brought back whenever that room changes.
+  useEffect(() => {
+    const node = scroller.current;
+    if (node === null || heroPhase !== "shown" || needsModel !== true) return;
+    const setup = node.querySelector<HTMLElement>("[data-needs-model]");
+    if (setup === null) return;
     const room = new ResizeObserver(() => {
       if (!followsBottomNow()) return;
       // Where the card is laid out, not where its entrance is drawing it.
@@ -675,7 +679,7 @@ export function Conversation({
     room.observe(node);
     room.observe(setup);
     return () => room.disconnect();
-  }, [followsBottomNow, heroPhase, live, needsModel, pendingUser, scroller, timeline, voiceReply]);
+  }, [followsBottomNow, heroPhase, needsModel, scroller]);
 
   const desktop = useDesktopWindow();
   const askedAbout = screens.asking;
